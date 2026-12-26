@@ -3,6 +3,7 @@ import { Activity, AudioLines, BarChart3, FlipHorizontal,
 
 import { useCameraSettings } from '../CameraSettings';
 import { StagedList } from '../components/StagedList';
+import { StreamSection } from '../components/ObsRow';
 import { Section, ToggleRow } from '../components/SettingRows';
 import { phoneVideo } from '../useMicrophones';
 import type { TabProps } from './types';
@@ -54,6 +55,10 @@ export function VideoTab({ link }: TabProps) {
         <ToggleRow k="peaking" icon={Focus} title="Focus Peaking" hint="Colours the edges that are in focus" />
         {link('peakColor', Palette, 'Peaking Colour')}
         <ToggleRow k="histogram" icon={BarChart3} title="Histogram" hint="How bright the picture is, dark to light" last />
+      </Section>
+
+      <Section title="STREAM">
+        <StreamSection link={link} />
       </Section>
 
       <Section title="RECORDING">

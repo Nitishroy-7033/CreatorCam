@@ -6,15 +6,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ClipPlayer } from '../../../modules/camera-looks/index';
 import { showToast } from '../../components/Toast';
 import { RoundIcon } from '../camera/components/CameraButtons';
-import { clock } from './ClipStrip';
+import { clock } from './VlogLibrary';
 import type { Vlog } from './useVlog';
 
 /** Plays the clips one after the other over the whole screen, starting with the tapped one. */
-export function VlogPlayer({ vlog, start, onClose }: { vlog: Vlog; start: number; onClose: () => void }) {
+export function VlogPlayer({ vlog, folderId, start, onClose }: { vlog: Vlog; folderId: string; start: number; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(start);
   const [playing, setPlaying] = useState(true);
-  const clip = vlog.clips[index];
+  const clips = vlog.folders.find((f) => f.id === folderId)?.clips ?? [];
+  const clip = clips[index];
 
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -29,7 +30,7 @@ export function VlogPlayer({ vlog, start, onClose }: { vlog: Vlog; start: number
   if (!clip) return null;
 
   const go = (to: number) => {
-    setIndex(Math.max(0, Math.min(vlog.clips.length - 1, to)));
+    setIndex(Math.max(0, Math.min(clips.length - 1, to)));
     setPlaying(true);
   };
   return (
@@ -40,21 +41,21 @@ export function VlogPlayer({ vlog, start, onClose }: { vlog: Vlog; start: number
         playing={playing}
         onEnd={({ nativeEvent }) => {
           if (nativeEvent.failed) showToast('error', 'This clip cannot be played');
-          if (index < vlog.clips.length - 1) setIndex(index + 1);
+          if (index < clips.length - 1) setIndex(index + 1);
           else setPlaying(false);
         }}
       />
       <View style={[styles.top, { top: insets.top + 8 }]}>
         <RoundIcon label="Close" icon={X} motion="spin" onPress={onClose} size={40} />
-        <Text style={styles.title}>{`${index + 1} / ${vlog.clips.length} · ${clock(clip.seconds)}`}</Text>
+        <Text style={styles.title}>{`${index + 1} / ${clips.length} · ${clock(clip.seconds)}`}</Text>
         <RoundIcon
           label="Delete this clip"
           icon={Trash2}
           motion="wiggle"
           size={40}
           onPress={() => {
-            vlog.remove(index);
-            if (index === vlog.clips.length - 1) setIndex(Math.max(0, index - 1));
+            vlog.remove(folderId, [clip.uri]);
+            if (index === clips.length - 1) setIndex(Math.max(0, index - 1));
           }}
         />
       </View>

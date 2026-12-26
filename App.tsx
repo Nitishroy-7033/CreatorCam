@@ -9,9 +9,11 @@ import { LaunchSplash } from './src/components/LaunchSplash';
 import { PaperIcon } from './src/components/PaperIcon';
 import { useAppPermissions } from './src/features/permissions/useAppPermissions';
 import { CameraScreen } from './src/features/camera/CameraScreen';
+import { StreamSync } from './src/features/stream/streamControl';
 import { CameraSettingsScreen } from './src/features/settings/SettingsScreen';
 import { GalleryScreen } from './src/features/gallery/GalleryScreen';
 import { CameraSettingsProvider } from './src/features/settings/CameraSettings';
+import { CameraSessionProvider } from './src/features/settings/CameraSession';
 import { PermissionsScreen } from './src/features/permissions/PermissionsScreen';
 import type { ThemeMode } from './src/features/theme/ThemeScreen';
 import { createTheme, SEED_COLORS } from './src/theme/createTheme';
@@ -53,6 +55,8 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <CameraSettingsProvider>
+      <CameraSessionProvider>
+      <StreamSync />
       <PaperProvider theme={theme} settings={paperSettings}>
         <StatusBar hidden style="light" /* full screen: a swipe from the top still shows it for a moment */ />
         <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
@@ -91,6 +95,7 @@ export default function App() {
           {!splashDone && <LaunchSplash onDone={() => setSplashDone(true)} />}
         </View>
       </PaperProvider>
+      </CameraSessionProvider>
       </CameraSettingsProvider>
     </SafeAreaProvider>
   );

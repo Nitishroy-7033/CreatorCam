@@ -28,6 +28,7 @@ import { GRID_LINES } from '../camera/constants';
 import { FILTERS } from '../camera/data/filters';
 import { ALL_MODES } from '../camera/data/modes';
 import { matchPhotoSize } from '../camera/data/photoSizes';
+import { usePhotoSizes } from './CameraSession';
 import type { ThemeMode } from '../theme/ThemeScreen';
 import {
   CAMERA_LAYOUTS,
@@ -94,6 +95,8 @@ export type PageKey =
   | 'photoFormat'
   | 'volumeButtons'
   | 'videoFps'
+  | 'streamQuality'
+  | 'streamFps'
   | 'videoQuality'
   | 'videoBitrate'
   | 'prompterSize'
@@ -213,9 +216,10 @@ function TopRowPreview({ buttons, slot }: { buttons: string[]; slot: number }) {
 /** Every setting that opens its own page, with its choices drawn as pictures. */
 export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChange }: ThemeProps): Record<PageKey, SettingPage> {
   const s = useCameraSettings();
+  const { photoSizes } = usePhotoSizes();
   const focusColor = focusHex(s.focusColor);
-  const biggest = Math.max(1, ...s.photoSizes.map((p) => parseInt(p.label, 10) || 0));
-  const photoSize = matchPhotoSize(s.photoSizes, s.photoResolution);
+  const biggest = Math.max(1, ...photoSizes.map((p) => parseInt(p.label, 10) || 0));
+  const photoSize = matchPhotoSize(photoSizes, s.photoResolution);
 
   const topPage = (i: number): SettingPage => ({
     title: TOP_SLOTS[i],
@@ -284,7 +288,7 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
     photoResolution: {
       title: 'Photo Resolution',
       description: 'More megapixels keep more detail for cropping, but make bigger files. Only sizes this phone supports are shown.',
-      choices: s.photoSizes.map((p) => ({
+      choices: photoSizes.map((p) => ({
         value: p.label,
         label: p.label,
         hint: p.size.replace('x', ' × '),
@@ -333,6 +337,25 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
       value: `${s.videoFps}`,
       valueLabel: `${s.videoFps} fps`,
       onPick: (v) => s.set('videoFps', Number(v)),
+    },
+    streamQuality: {
+      title: 'Stream Quality',
+      description: 'How sharp the picture on the laptop is. 1080p needs good Wi-Fi. Changes at once, without dropping OBS.',
+      choices: [
+        { value: '720p', label: '720p', hint: 'Smooth on most Wi-Fi', preview: <BigText text="720" small="HD" /> },
+        { value: '1080p', label: '1080p', hint: 'Sharper; needs strong Wi-Fi', preview: <BigText text="1080" small="FULL HD" /> },
+      ],
+      value: s.streamQuality,
+      valueLabel: s.streamQuality,
+      onPick: (v) => s.set('streamQuality', v),
+    },
+    streamFps: {
+      title: 'Stream Frame Rate',
+      description: "Pictures sent each second. 60 only where this phone's camera can do it.",
+      choices: [30, ...(phoneVideo().fps.includes(60) ? [60] : [])].map((f) => ({ value: `${f}`, label: `${f} fps`, preview: <BigText text={`${f}`} small="FPS" /> })),
+      value: `${s.streamFps}`,
+      valueLabel: `${s.streamFps} fps`,
+      onPick: (v) => s.set('streamFps', Number(v)),
     },
     microphone: {
       title: 'Microphone',

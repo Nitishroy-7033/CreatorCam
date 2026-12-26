@@ -24,7 +24,7 @@ export class ApiError extends Error {
 
 export const ROOM_SECONDS = 600;
 /** A full offer with all addresses is about 3-6 KB. */
-export const MAX_SDP_BYTES = 20_000;
+export const MAX_SDP_BYTES = 40_000; // a video offer lists many codecs
 const MAX_NAME = 40;
 
 export type Channels = 'mono' | 'stereo';
@@ -49,9 +49,12 @@ export interface Room {
 const key = (code: string) => `room:${code}`;
 const pairKey = (pair: string) => `pair:${pair}`;
 
-/** A pair id is random hex made by the camera phone, long enough that it cannot be guessed. */
+/**
+ * A pair id is made by the camera phone: 8 letters and digits (no 0, O, 1 or I), easy to type and still too many to
+ * guess at the rate limit, or the older 32+ hex form.
+ */
 export function checkPair(pair: unknown): string {
-  if (typeof pair !== 'string' || !/^[0-9a-f]{32,64}$/.test(pair)) throw new ApiError(400, 'The pair id is not valid');
+  if (typeof pair !== 'string' || !/^(?:[0-9a-f]{32,64}|[A-HJ-NP-Z2-9]{8})$/.test(pair)) throw new ApiError(400, 'The pair id is not valid');
   return pair;
 }
 

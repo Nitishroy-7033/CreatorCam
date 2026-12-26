@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Camera · Stream</title>
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/obs.css" />
+  </head>
+  <body>
+    <main id="stage"><video id="v" autoplay playsinline muted></video></main>
+    <div id="note">Connecting…</div>
+    <div id="toast"></div>
+    <div id="dock"></div>
+    <aside id="panel" hidden></aside>
+    <script type="module" src="/src/obs.ts"></script>
+  </body>
+</html>

@@ -4,13 +4,13 @@ import { Alert, BackHandler, FlatList, Image, Pressable, Share, StyleSheet, Text
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedIcon } from '../../components/AnimatedIcon';
-import { useCameraSettings } from '../settings/CameraSettings';
+import { useShots } from '../settings/CameraSession';
 
 /** Full-screen preview of the shots taken this session. Swipe left/right between them. */
 export function GalleryScreen({ onBack }: { onBack: () => void }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { shots, removeShot } = useCameraSettings();
+  const { shots, removeShot } = useShots();
   const [index, setIndex] = useState(0);
   const current = shots[Math.min(index, shots.length - 1)];
 

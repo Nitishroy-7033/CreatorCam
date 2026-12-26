@@ -2,7 +2,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DEFAULT_MODES, type ModeLayout } from '../camera/data/modes';
-import type { PhotoSize } from '../camera/data/photoSizes';
 
 export type Shot = { uri: string; type: 'photo' | 'video'; takenAt: number };
 
@@ -129,6 +128,10 @@ export type Settings = {
   peakColor: string;
   histogram: boolean;
   mirrorFront: boolean;
+  /** Stream to Laptop / OBS: picture height, frames a second, and whether the phone mic is sent too. */
+  streamQuality: string;
+  streamFps: number;
+  streamSound: boolean;
   // Capture helpers
   gridStyle: string;
   levelLine: boolean;
@@ -208,6 +211,9 @@ export const DEFAULTS: Settings = {
   peakColor: 'Red',
   histogram: false,
   mirrorFront: true,
+  streamQuality: '720p',
+  streamFps: 30,
+  streamSound: false,
   gridStyle: '3x3',
   levelLine: false,
   sliderStyle: 'Curve',
@@ -254,23 +260,14 @@ type Value = Settings & {
   loaded: boolean;
   set: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
   reset: () => void;
-  /** Shots taken in this session, newest first. The gallery preview reads these. */
-  shots: Shot[];
-  addShot: (shot: Shot) => void;
-  removeShot: (uri: string) => void;
-  /** Photo sizes the current lens and aspect ratio support. Filled in by the camera, not saved. */
-  photoSizes: PhotoSize[];
-  setPhotoSizes: (sizes: PhotoSize[]) => void;
 };
 
 const Ctx = createContext<Value | null>(null);
 
-/** Camera settings shared by the camera, the Settings page and the gallery. Saved on the phone. */
+/** Saved camera settings shared by the camera and the Settings page. Session data is in CameraSession. */
 export function CameraSettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState(DEFAULTS);
   const [loaded, setLoaded] = useState(false);
-  const [shots, setShots] = useState<Shot[]>([]);
-  const [photoSizes, setPhotoSizes] = useState<PhotoSize[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -303,13 +300,8 @@ export function CameraSettingsProvider({ children }: { children: ReactNode }) {
       loaded,
       set,
       reset: () => setSettings(DEFAULTS),
-      shots,
-      addShot: (shot) => setShots((list) => [shot, ...list]),
-      removeShot: (uri) => setShots((list) => list.filter((s) => s.uri !== uri)),
-      photoSizes,
-      setPhotoSizes,
     }),
-    [settings, loaded, shots, photoSizes, set],
+    [settings, loaded, set],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

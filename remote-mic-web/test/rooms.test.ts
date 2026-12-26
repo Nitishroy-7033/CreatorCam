@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, MemoryStore, ROOM_SECONDS, createRoom, limit, putAnswer, readAnswer, takeOffer, takePairOffer } from '../lib/rooms';
+import { ApiError, MAX_SDP_BYTES, MemoryStore, ROOM_SECONDS, createRoom, limit, putAnswer, readAnswer, takeOffer, takePairOffer } from '../lib/rooms';
 
 const OFFER = 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n';
 const ANSWER = 'v=0\r\no=- 3 4 IN IP4 127.0.0.1\r\n';
@@ -70,7 +70,7 @@ describe('rooms', () => {
   it('refuses bad offers and answers', async () => {
     expect((await err(createRoom(s, { offer: 'hello' }))).status).toBe(400);
     expect((await err(createRoom(s, {}))).status).toBe(400);
-    expect((await err(createRoom(s, { offer: 'v=0' + 'a'.repeat(30_000) }))).status).toBe(413);
+    expect((await err(createRoom(s, { offer: 'v=0' + 'a'.repeat(MAX_SDP_BYTES) }))).status).toBe(413);
     const r = await createRoom(s, { offer: OFFER });
     await takeOffer(s, r.code);
     expect((await err(putAnswer(s, r.code, { answer: 42 }))).status).toBe(400);
@@ -103,6 +103,12 @@ describe('rooms', () => {
       expect(await takePairOffer(s, PAIR)).toBeNull();
       await putAnswer(s, next.code, { answer: ANSWER });
       expect(await readAnswer(s, next.code, next.secret)).toEqual({ answer: ANSWER });
+    });
+
+    it('takes the short typed code as a pair', async () => {
+      const r = await createRoom(s, { offer: OFFER, pair: 'K7QM4XPA' });
+      expect((await takeOffer(s, r.code)).pair).toBe('K7QM4XPA');
+      expect((await err(createRoom(s, { offer: OFFER, pair: 'K7QM4XP0' }))).status).toBe(400);
     });
 
     it('finds nothing for an unknown pair and refuses bad ids', async () => {

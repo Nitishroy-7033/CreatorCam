@@ -45,7 +45,7 @@ const json = (status: number, body: unknown) =>
 
 export async function readJson(req: Request): Promise<unknown> {
   const text = await req.text();
-  if (text.length > 40_000) throw new ApiError(413, 'Too big');
+  if (text.length > 60_000) throw new ApiError(413, 'Too big');
   try {
     return JSON.parse(text);
   } catch {

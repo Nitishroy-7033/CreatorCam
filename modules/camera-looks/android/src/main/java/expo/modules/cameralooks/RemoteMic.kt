@@ -291,7 +291,7 @@ object RemoteMic {
    * Some phones leave the addresses out of the finished description, so the page would have
    * nothing to connect to. Puts each gathered address into its own media section when missing.
    */
-  private fun withAddresses(sdp: String, found: List<IceCandidate>): String {
+  internal fun withAddresses(sdp: String, found: List<IceCandidate>): String {
     if (sdp.contains("a=candidate:") || found.isEmpty()) return sdp
     val out = StringBuilder()
     var section = -1
@@ -490,7 +490,7 @@ object RemoteMic {
     return sdp.replaceRange(found.range, "a=fmtp:$pt ${(kept + want).filter { it.isNotBlank() }.joinToString(";")}")
   }
 
-  private fun http(method: String, url: String, body: String?): Pair<Int, String> {
+  internal fun http(method: String, url: String, body: String?): Pair<Int, String> {
     val c = URL(url).openConnection() as HttpURLConnection
     try {
       c.requestMethod = method
@@ -513,14 +513,14 @@ object RemoteMic {
     }
   }
 
-  private class Sdp(val done: (SessionDescription) -> Unit) : SdpObserver {
+  internal class Sdp(val done: (SessionDescription) -> Unit) : SdpObserver {
     override fun onCreateSuccess(d: SessionDescription) = done(d)
     override fun onSetSuccess() = done(SessionDescription(SessionDescription.Type.OFFER, ""))
     override fun onCreateFailure(error: String?) { Log.w(TAG, "create failed: $error") }
     override fun onSetFailure(error: String?) { Log.w(TAG, "set failed: $error") }
   }
 
-  private fun <T> await(run: ((T) -> Unit) -> Unit): T {
+  internal fun <T> await(run: ((T) -> Unit) -> Unit): T {
     val latch = CountDownLatch(1)
     var value: T? = null
     run { value = it; latch.countDown() }

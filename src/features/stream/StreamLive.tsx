@@ -1,0 +1,65 @@
+import { Radio } from 'lucide-react-native';
+import { type MutableRefObject, useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import type { ObsState } from '../../../modules/camera-looks/index';
+import { AnimatedIcon } from '../../components/AnimatedIcon';
+
+const DIM_AFTER_MS = 20_000;
+
+/**
+ * While a laptop watches: a LIVE pill at the top, and after 20 s without a touch the screen goes dark to save battery.
+ * The stream itself keeps going; any touch brings the screen back.
+ */
+export function StreamLive({ obs, wake, keepOn }: { obs: ObsState; wake: MutableRefObject<() => void>; keepOn: boolean }) {
+  const live = obs.state === 'live';
+  const [dim, setDim] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const insets = useSafeAreaInsets();
+
+  useEffect(() => {
+    const arm = () => {
+      if (timer.current) clearTimeout(timer.current);
+      setDim(false);
+      if (live && !keepOn) timer.current = setTimeout(() => setDim(true), DIM_AFTER_MS);
+    };
+    wake.current = arm;
+    arm();
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [live, keepOn, wake]);
+
+  if (!live) return null;
+  return (
+    <>
+      <View pointerEvents="none" style={[styles.pill, { top: insets.top + 64 }]}>
+        <AnimatedIcon icon={Radio} size={13} color="#FFF" motion="zap" />
+        <Text style={styles.pillText}>LIVE{obs.viewers > 1 ? ` · ${obs.viewers}` : ''}</Text>
+      </View>
+      {dim && (
+        <Pressable style={styles.dim} onPress={() => wake.current()}>
+          <Text style={styles.dimText}>Streaming · tap to wake</Text>
+        </Pressable>
+      )}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  pill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FF3B30',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  pillText: { color: '#FFF', fontWeight: '700', fontSize: 12, letterSpacing: 1 },
+  dim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.92)', alignItems: 'center', justifyContent: 'center' },
+  dimText: { color: '#666', fontSize: 14 },
+});

@@ -116,6 +116,18 @@ class CameraLooksModule : Module() {
   private val exports = mutableSetOf<Transformer>()
   private lateinit var picker: AppContextActivityResultLauncher<String, String?>
 
+  private fun obsState() = mapOf(
+    "state" to StreamOut.state,
+    "link" to StreamOut.link,
+    "code" to StreamOut.code,
+    "message" to StreamOut.message,
+    "width" to StreamOut.width,
+    "height" to StreamOut.height,
+    "fps" to StreamOut.fps,
+    "sound" to StreamOut.sound,
+    "viewers" to StreamOut.viewers,
+  )
+
   private fun remoteMicState() = mapOf(
     "state" to RemoteMic.state,
     "code" to RemoteMic.code,
@@ -205,7 +217,7 @@ class CameraLooksModule : Module() {
       OnViewDestroys { view: ClipPlayer -> view.close() }
     }
 
-    Events("onSlowMotion", "onJoin", "onMicrophones", "onVolumeKey", "onTilt", "onRemoteMic")
+    Events("onSlowMotion", "onJoin", "onMicrophones", "onVolumeKey", "onTilt", "onRemoteMic", "onObs")
 
     // Another phone as the microphone. Its state changes arrive as onRemoteMic; the list of microphones changes with it.
     OnStartObserving("onRemoteMic") {
@@ -219,6 +231,22 @@ class CameraLooksModule : Module() {
       }
     }
     OnStopObserving("onRemoteMic") { RemoteMic.onChange = null }
+    // The camera picture live to a laptop (OBS Browser Source).
+    OnStartObserving("onObs") {
+      StreamOut.onChange = { sendEvent("onObs", obsState()) }
+      StreamOut.onCommand = { text -> sendEvent("onObs", mapOf("command" to text)) }
+    }
+    OnStopObserving("onObs") {
+      StreamOut.onChange = null
+      StreamOut.onCommand = null
+    }
+    Function("obsStart") { long: Int, short: Int, fps: Int, held: Int, sound: Boolean -> StreamOut.start(context, long, short, fps, held, sound) }
+    Function("obsStop") { StreamOut.stop() }
+    Function("obsState") { StreamOut.load(context); obsState() }
+    Function("obsQuality") { long: Int, short: Int, fps: Int -> StreamOut.quality(long, short, fps) }
+    Function("obsReport") { json: String -> StreamOut.report(json) }
+    Function("obsTurned") { degrees: Int -> StreamOut.turned(degrees) }
+    Function("obsNewCode") { StreamOut.newCode(context) }
     Function("remoteMicStart") { name: String, stereo: Boolean, copy: Boolean -> RemoteMic.start(context, name, stereo, copy) }
     Function("remoteMicStop") { RemoteMic.stop() }
     Function("remoteMicState") { remoteMicState() }

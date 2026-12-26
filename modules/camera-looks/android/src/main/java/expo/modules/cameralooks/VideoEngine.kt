@@ -93,6 +93,7 @@ class DualLayout(val box: VideoBox, val backX: Float, val backY: Float, val back
  * All pictures inside are upright for a phone held normally, and mirrored for the front camera, as on the screen.
  */
 class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
+
   private val thread = HandlerThread("video-engine", Process.THREAD_PRIORITY_VIDEO).apply { start() }
   private val handler = Handler(thread.looper)
   /** Everything here runs on the engine's own thread. */
@@ -231,6 +232,59 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   private var cutX = 1f
   private var cutY = 1f
 
+  // ---------------------------------------------------------------- live stream (OBS)
+
+  private var stream: Output? = null
+  private var streamGapNs = 33_333_333L
+  private var streamNext = 0L
+  /** How the phone is held, 0, 90, 180 or 270, for the stream's picture. Changes while streaming. */
+  @Volatile var streamHeld = 0
+
+  /**
+   * From the next frame on, the finished picture (looks, beauty, filters; no buttons) is also drawn into `surface`
+   * at most `fps` times a second. It lies on its side like a clip: `width` is the long side. Null stops it.
+   */
+  fun stream(surface: Any?, width: Int, height: Int, fps: Int) = run {
+    stream?.let {
+      idleNow()
+      EGL14.eglDestroySurface(display, it.surface)
+    }
+    stream = null
+    if (surface == null) return@run
+    ready()
+    stream = Output(window(surface), width, height)
+    streamGapNs = 1_000_000_000L / fps
+    streamNext = 0L
+  }
+
+  private fun drawStream(boxed: Input?, done: Canvas?, simple: Boolean, front: Boolean) {
+    val out = stream ?: return
+    val now = System.nanoTime()
+    if (now < streamNext) return
+    // Keeps the pace even when frames come a little early or late.
+    streamNext = if (now - streamNext > streamGapNs) now + streamGapNs - 2_000_000 else streamNext + streamGapNs
+    // Same middle cut as a clip of this shape.
+    val shape = out.height.toFloat() / out.width
+    val whole = size.width.toFloat() / size.height
+    val keepX = cutX
+    val keepY = cutY
+    cutX = minOf(1f, shape / whole)
+    cutY = minOf(1f, whole / shape)
+    try {
+      current(out)
+      val held = streamHeld
+      val unmirror = front && !mirrorFront
+      if (simple && size.width <= 1080) copy(done!!, out, cut(fileTurn(held, unmirror)), size.height.toFloat())
+      else drawCamera(boxed, Draw(out.width, out.height, cut(fileTurn(held, false)), size.height.toFloat(), done,
+        flipX = unmirror && held % 180 == 0, flipY = unmirror && held % 180 != 0))
+      EGLExt.eglPresentationTimeANDROID(display, out.surface, now)
+      EGL14.eglSwapBuffers(display, out.surface)
+    } finally {
+      cutX = keepX
+      cutY = keepY
+    }
+  }
+
   /**
    * Call this just before the camera is swapped. The last picture stays, going softly out of focus, on the screen and
    * in the running clip until the next camera delivers.
@@ -284,12 +338,14 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   }
 
   fun release() {
+    if (latest === this) latest = null
     handler.post {
       stopped = true
       segmenter?.close()
       segmenter = null
       if (Build.VERSION.SDK_INT >= 31) hint?.close()
       runCatching { dropScreen() }
+      runCatching { stream?.let { EGL14.eglDestroySurface(display, it.surface) }; stream = null }
       runCatching { dropCanvases() }
       if (display != EGL14.EGL_NO_DISPLAY) {
         EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
@@ -431,6 +487,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
         writer.frameSent(at)
       }
     }
+    drawStream(boxed, done, simple, front)
     // The file comes first. When it took most of this frame's time, the screen skips one, but never two in a row.
     val skip = writer != null && !skipped && System.nanoTime() - began > 18_000_000
     skipped = skip
@@ -1128,8 +1185,17 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     }
   }
 
-  private companion object {
-    const val TAG = "VideoEngine"
+  // Last in the class, so every field above is ready before a stream uses this engine.
+  init {
+    latest = this
+    StreamOut.attach(this) // a stream that is on goes on with the new camera screen
+  }
+
+  companion object {
+    /** The engine of the camera screen now open, for the live stream. */
+    @Volatile var latest: VideoEngine? = null
+      private set
+    private const val TAG = "VideoEngine"
     val SAME = FloatArray(16) { if (it % 5 == 0) 1f else 0f }
     val PLAIN = FloatArray(20) { if (it % 6 == 0) 1f else 0f }
 

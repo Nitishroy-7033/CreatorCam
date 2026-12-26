@@ -4,40 +4,21 @@ import {
   CameraOff,
   ChevronUp,
   Copy,
-  Crop,
   ExternalLink,
   Grid3x3,
-  Hand,
-  Image as ImageIcon,
-  Images,
   Menu,
-  Pause,
-  Play,
   Settings,
   Share2,
   Smile,
   WandSparkles,
-  ArrowLeftRight,
   SlidersHorizontal,
   Sparkles,
   Stamp,
-  Sun,
   SwitchCamera,
-  Thermometer,
   Timer,
-  TimerOff,
-  Vibrate,
-  Volume2,
-  VolumeX,
   X,
   Zap,
   ZapOff,
-  Mic,
-  MicOff,
-  ScrollText,
-  BarChart3,
-  Focus as FocusIcon,
-  Rows3,
 } from 'lucide-react-native';
 import { Histogram, pushHistogram } from './components/Histogram';
 import { ScriptSheet } from '../teleprompter/ScriptSheet';
@@ -89,22 +70,24 @@ import {
 } from '../../../modules/camera-looks/index';
 import { MicMeter } from './components/MicMeter';
 import { RecTimer } from './components/RecTimer';
-import { ShutterSpinner } from './components/ShutterSpinner';
 import { AnimatedIcon, type IconMotion } from '../../components/AnimatedIcon';
 import { BeautyPanel, BeautySlider } from './components/BeautyPanel';
 import { FilterPanel } from './components/FilterPanel';
 import { stepper } from './tick';
-import { BigValue, OptionCards } from '../../components/OptionCards';
 import { LevelLine } from './components/LevelLine';
 import { usePlace } from './usePlace';
 import { useVolumeKeys } from './useVolumeKeys';
 import { StepRuler } from './components/StepRuler';
 import { FocusRing, LockTag, WHITE_VALUES, WhiteBalanceBar, whiteName } from './components/FocusRing';
-import { Sheet } from '../../components/Sheet';
 import { showToast, ToastHost } from '../../components/Toast';
 import { clampZoom, MAX_ZOOM, ZoomControl } from './components/ZoomControl';
 import { ModeEditor } from './components/ModeEditor';
+import { PickSheets } from './components/PickSheets';
+import { QuickSheet } from './components/QuickSheet';
+import { ShutterRow } from './components/ShutterRow';
 import { createZoomStore } from './components/zoomStore';
+import { reportCamera, setCameraHandler, type StreamCommand, useObs } from '../stream/streamControl';
+import { StreamLive } from '../stream/StreamLive';
 import { CurvedCorners } from './components/CurvedTop';
 import type { PermissionItem, PermissionKey } from '../permissions/useAppPermissions';
 import { focusHex, GRID_STYLES, MIC_VOLUME, peakHex, STOP_AFTER, useCameraSettings, VIDEO_QUALITY, VIDEO_RESOLUTIONS } from '../settings/CameraSettings';
@@ -112,16 +95,16 @@ import { BEAUTY_CONTROLS, beautyMatrix, type BeautyKey, isBeautyOn, shapeAmounts
 import { type Adjust, adjustMatrix, combine, FILTER_NAMES, NO_ADJUST } from './data/filters';
 import { cleanModes, findMode } from './data/modes';
 import { useLuts } from './data/useLuts';
+import { usePhotoSizes, useShots } from '../settings/CameraSession';
 import { BackdropBar } from '../imageBackground/BackdropBar';
 import { BoxOverlay } from '../imageBackground/BoxOverlay';
 import { DualBar } from '../dual/DualBar';
 import { type DualChoice, placeDual } from '../dual/dualLayout';
 import { type Place, useBackdrop } from '../imageBackground/useBackdrop';
-import { ClipStrip } from '../vlog/ClipStrip';
 import { useVlog } from '../vlog/useVlog';
-import { VlogPlayer } from '../vlog/VlogPlayer';
+import { FolderChip, VlogLibrary } from '../vlog/VlogLibrary';
 import { matchPhotoSize, photoSizesFor } from './data/photoSizes';
-import { ACCENT, BUTTON_BG, CONTROLS_HEIGHT, EDGE_GRAB, FLASH_OPTIONS, FRAME_HEIGHT, GRID_LINES, HEIC_QUALITY, MODE_WIDTH, MORE, PRO, PRO_KEYS, PRO_NAMES, QUALITY, EDGE_SNAP, RATIO_ORDER, RATIOS, SHAPES, SIDE_ON, SPEEDS, textShadow, TIMERS, TOP_BAR_HEIGHT } from './constants';
+import { ACCENT, BUTTON_BG, CONTROLS_HEIGHT, EDGE_GRAB, FRAME_HEIGHT, GRID_LINES, HEIC_QUALITY, MODE_WIDTH, MORE, PRO, PRO_KEYS, PRO_NAMES, QUALITY, EDGE_SNAP, RATIO_ORDER, SHAPES, SIDE_ON, SPEEDS, textShadow, TOP_BAR_HEIGHT } from './constants';
 import { coverRect, messageOf, nextOf, previewFrame, shutterSeconds } from './utils';
 import { styles } from './CameraScreen.styles';
 import { Chip, CodeButton, QuickTile, RoundIcon, SideButton, spring } from './components/CameraButtons';
@@ -149,6 +132,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const [height, setHeight] = useState(windowHeight);
   const camera = useRef<CameraView>(null);
   const settings = useCameraSettings();
+  const { shots, addShot } = useShots();
 
   const [facing, setFacing] = useState<CameraType>('back');
   const [flash, setFlash] = useState<FlashMode>(lastFlash);
@@ -196,7 +180,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const amountsBefore = useRef<Record<string, number> | null>(null); // strengths when the filter panel opened, for its X
   const backdrop = useBackdrop();
   const vlog = useVlog();
-  const [vlogPlayer, setVlogPlayer] = useState<number | null>(null); // the clip the vlog player starts with
+  const [vlogOpen, setVlogOpen] = useState(false); // the vlog folders and clips page
   const beauty = useBeauty();
   const [stockBokeh, setStockBokeh] = useState(false); // Portrait runs on the phone's own bokeh
   const [portraitBlur, setPortraitBlur] = useState(50); // 50 = the old fixed blur
@@ -255,7 +239,6 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
 
   // Animated values. All run on the native driver except the shutter colour.
   const modeX = useRef(new Animated.Value(-modeIndex * MODE_WIDTH)).current;
-  const shutterScale = useRef(new Animated.Value(1)).current;
   const recordMorph = useRef(new Animated.Value(0)).current;
   const flashOpacity = useRef(new Animated.Value(0)).current;
   const thumbScale = useRef(new Animated.Value(1)).current;
@@ -359,8 +342,6 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     if (next.backShape !== undefined) settings.set('dualBackShape', next.backShape);
   };
   const hasBlur = mode === 'Portrait' || mode === 'Video Portrait';
-  // Clips of one vlog share the size and shape of the first one, so they join without losing quality.
-  const vlogFormat = isVlog ? vlog.format : null;
   isProRef.current = isPro;
   keepRingRef.current = keepRing;
   fadeRingRef.current = fadeRing;
@@ -369,7 +350,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const hasZoom = mode !== 'Panorama'; // a sweep is only joined right at 1x
   const ratioKey = isVideo ? ratios.video : ratios.photo;
   const setRatioKey = (key: string) => setRatios((r) => (isVideo ? { ...r, video: key } : { ...r, photo: key }));
-  const shownRatio = vlogFormat?.ratio ?? modeInfo?.ratio ?? ratioKey;
+  const shownRatio = modeInfo?.ratio ?? ratioKey;
   // The camera stream keeps one shape: 4:3 (the whole sensor) for photos, 16:9 for video. Changing the ratio then
   // only changes how much of it the screen shows, with no camera restart (no blank screen). Photos are cropped to the
   // ratio when saved, and the liveLook modes save the part of the video that shows.
@@ -383,7 +364,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const videoResolutions = modeInfo?.max1080 ? VIDEO_RESOLUTIONS.filter((r) => r !== '4K') : VIDEO_RESOLUTIONS;
   const videoResolution = videoResolutions.includes(settings.videoResolution) ? settings.videoResolution : videoResolutions[0];
   const resolution = isVideo ? videoResolution : (photoSize?.label ?? settings.photoResolution);
-  const { setPhotoSizes } = settings;
+  const { setPhotoSizes } = usePhotoSizes();
   useEffect(() => setPhotoSizes(photoSizes), [photoSizes, setPhotoSizes]); // the Settings page lists these too
   // What the preview shows is what gets saved: the imported look or filter, then skin tone and brightness from Beauty.
   const shownFilter = filterOpen ? (peek ?? filterDraft) : filter;
@@ -414,12 +395,12 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const canPause = isRecording && (liveLook || (camera.current?.getSupportedFeatures?.().toggleRecordingAsyncAvailable ?? false));
   const videoValues = useMemo(
     () => ({
-      size: vlogFormat?.size ?? (videoResolution === '4K' ? 2160 : videoResolution === '720p' ? 720 : 1080),
-      cut: vlogFormat?.cut ?? cut,
-      hevc: vlogFormat?.hevc ?? settings.videoFormat === 'H.265',
+      size: videoResolution === '4K' ? 2160 : videoResolution === '720p' ? 720 : 1080,
+      cut,
+      hevc: settings.videoFormat === 'H.265',
       quality: VIDEO_QUALITY[settings.videoQuality] ?? 1,
       bitrate: settings.videoBitrate === 'Auto' ? 0 : Number(settings.videoBitrate) * 1_000_000,
-      fps: vlogFormat ? (vlogFormat.fps ?? 30) : settings.videoFps,
+      fps: settings.videoFps,
       mic: settings.microphone,
       gain: MIC_VOLUME[settings.micVolume] ?? 1,
       clean: settings.noiseReduction,
@@ -436,7 +417,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       smooth,
       shape,
     }),
-    [vlogFormat, videoResolution, cut, settings.videoFormat, settings.videoQuality, settings.videoBitrate, settings.videoFps, settings.microphone, settings.micVolume, settings.noiseReduction, settings.stereoSound, settings.stopAfter, settings.keepAwake, settings.stabilization, settings.mirrorFront, look, lut, lutAmount, smooth, shape, isBackdrop, backdrop.kind, backdrop.picture],
+    [videoResolution, cut, settings.videoFormat, settings.videoQuality, settings.videoBitrate, settings.videoFps, settings.microphone, settings.micVolume, settings.noiseReduction, settings.stereoSound, settings.stopAfter, settings.keepAwake, settings.stabilization, settings.mirrorFront, look, lut, lutAmount, smooth, shape, isBackdrop, backdrop.kind, backdrop.picture],
   );
   // Flash "On" keeps the light burning, in photo and video. The front camera has no light, so it flashes the normal way.
   const torch = flash === 'on' && facing === 'back';
@@ -451,7 +432,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   );
   const cameraAllowed = permissions.camera.status === 'granted';
   const canSave = permissions.gallery.status === 'granted';
-  const lastShot = settings.shots[0];
+  const lastShot = shots[0];
 
   // Refs so callbacks created once always see the latest values.
   const modeIndexRef = useRef(modeIndex);
@@ -479,7 +460,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const isPausedRef = useRef(isPaused);
   isPausedRef.current = isPaused;
   const blockedRef = useRef(false);
-  blockedRef.current = sheet !== null || filterOpen || beautyOpen || proKey !== null || whiteOpen || vlogPlayer !== null;
+  blockedRef.current = sheet !== null || filterOpen || beautyOpen || proKey !== null || whiteOpen || vlogOpen;
   const topZoom = useMemo(() => Math.min(MAX_ZOOM, maxZoom(facing === 'front')), [facing]);
   const topZoomRef = useRef(topZoom);
   topZoomRef.current = hasZoom ? topZoom : 1;
@@ -809,7 +790,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       if (!known && !placeMissing.current) showToast('warning', 'Location not added', 'The phone does not know where it is yet. Check that location is on.');
       placeMissing.current = !known; // say it once, not for every shot
     }
-    settings.addShot({ uri: done, type, takenAt: Date.now() });
+    addShot({ uri: done, type, takenAt: Date.now() });
     thumbScale.setValue(0.6);
     spring(thumbScale, 1).start();
     if (!canSave || !(always || settings.saveToGallery)) return;
@@ -926,8 +907,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       setIsRecording(false);
       // Adding a filter takes a while; the next clip can start meanwhile.
       if (isVlog) {
-        const { size, hevc, fps, cut: shapeOfClip } = videoValues;
-        vlog.add(uri, { size, hevc, fps, cut: shapeOfClip, ratio: shownRatio }, { look: shownFilter, front: facing === 'front' }).catch((e) => showToast('error', 'Clip not added', messageOf(e)));
+        vlog.add(uri, { look: shownFilter, front: facing === 'front' }).catch((e) => showToast('error', 'Clip not added', messageOf(e)));
       } else if (isVideo) saveVideo(uri).catch((e) => showToast('error', 'Not saved to the gallery', messageOf(e)));
       else await save(await finishPhoto(uri), 'photo');
     } catch (e) {
@@ -971,7 +951,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   captureRef.current = capture;
 
   // Not while something lies over the camera: there the buttons change the volume as usual.
-  const catchKeys = settings.volumeButtons !== 'Normal Volume' && cameraAllowed && !onMorePage && !modesOpen && vlogPlayer === null && sheet === null;
+  const catchKeys = settings.volumeButtons !== 'Normal Volume' && cameraAllowed && !onMorePage && !modesOpen && !vlogOpen && sheet === null;
   useVolumeKeys(catchKeys, (up, held) => {
     if (settings.volumeButtons === 'Shutter') {
       if (!held) handleShutter();
@@ -1068,20 +1048,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     }
   }
 
-  const closeVlogPlayer = useCallback(() => setVlogPlayer(null), []);
-
-  async function exportVlog() {
-    if (vlog.exporting !== null || isRecording || taking) return;
-    try {
-      // Always to the gallery: the app's own copy does not last, and the clips may be deleted next.
-      await save(await vlog.make(), 'video', true);
-      if (canSave) showToast('success', 'Vlog saved', 'All clips are in one video in your gallery. The clips stay here until you delete them.');
-      else showToast('warning', 'Vlog not in your gallery', 'Allow gallery access in the settings, then make it again. Your clips are still here.');
-    } catch (e) {
-      if (messageOf(e).includes('Cancelled')) showToast('info', 'Joining stopped', 'Your clips are all still here.');
-      else showToast('error', 'Vlog not made', messageOf(e));
-    }
-  }
+  const closeVlog = useCallback(() => setVlogOpen(false), []);
 
   // Dual Video: tell the camera where each camera goes. It is sent again whenever the layout or the facing changes.
   useEffect(() => {
@@ -1174,8 +1141,8 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   // Full and Full View zoom the picture until it covers the frame when the frame is shorter than the picture
   // (Full; 16:9 in Full View), so its edges run past the screen instead of leaving bars. Those edges are still saved.
   const cameraBox = coverRect(streamTall, { width, height: frame.height });
-  // The vlog's clips above the controls. The beauty button moves up to make room for them.
-  const stripShown = isVlog && !isRecording && vlog.exporting === null && !beautyOpen && !filterOpen && (vlog.clips.length > 0 || !!vlog.removed);
+  // The vlog folder chip above the controls: where new clips go and how many are there. The side buttons move up for it.
+  const stripShown = isVlog && !isRecording && !beautyOpen && !filterOpen;
   // Lowest part of the picture that the controls do not cover.
   const coveredByControls = Math.max(0, frame.top + frame.height - controlsTop);
 
@@ -1194,7 +1161,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     return { key, dy: step * Math.max(step * pull, EDGE_SNAP * 3), top: f.top, bottom: f.top + f.height };
   });
   edgeRef.current = {
-    enabled: !onMorePage && !isRecording && !modeInfo?.ratio && !vlogFormat && countdown === null && stops.length > 1,
+    enabled: !onMorePage && !isRecording && !modeInfo?.ratio && countdown === null && stops.length > 1,
     current: shownRatio,
     stops: stops.map(({ key, dy }) => ({ key, dy })),
   };
@@ -1240,18 +1207,14 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const resolutionOptions = isVideo ? videoResolutions : photoSizes.map((p) => p.label);
   const setResolution = (r: string) => settings.set(isVideo ? 'videoResolution' : 'photoResolution', r);
   /** Saves a sheet choice, then closes the sheet once the picked card has bounced. */
-  const pickAndClose = <T,>(apply: (v: T) => void) => (v: T) => {
-    apply(v);
-    setTimeout(() => setSheet(null), 320);
-  };
   const onOff = (v: boolean) => (v ? 'On' : 'Off');
 
   // Every button the top row can hold. The user picks four of them in Settings.
   const topButtons: Record<string, ReactNode> = {
     Flash: <RoundIcon label="Flash" icon={flash === 'off' ? ZapOff : Zap} onPress={() => setSheet('flash')} active={flash === 'on'} motion="zap" />,
     HDR: mode === 'Photo' && <Chip label="HDR" active={settings.mergeHdr} onPress={() => settings.set('mergeHdr', !settings.mergeHdr)} />,
-    Resolution: !modeInfo?.fixedSize && !vlogFormat && <Chip label={resolution} onPress={() => setSheet('resolution')} />,
-    Ratio: !modeInfo?.ratio && !vlogFormat && <Chip label={ratioKey} onPress={() => setSheet('ratio')} />,
+    Resolution: !modeInfo?.fixedSize && <Chip label={resolution} onPress={() => setSheet('resolution')} />,
+    Ratio: !modeInfo?.ratio && <Chip label={ratioKey} onPress={() => setSheet('ratio')} />,
     Timer: <RoundIcon label="Timer" icon={Timer} onPress={() => setSheet('timer')} active={timer > 0} motion="wiggle" />,
     Filters: !modeInfo?.noFilter && <RoundIcon label="Filters" icon={Sparkles} onPress={openFilters} active={filter !== 'Original'} motion="zap" />,
     Beauty: !modeInfo?.noFilter && <RoundIcon label="Beauty" icon={Smile} onPress={openBeauty} active={isBeautyOn(beauty.values)} motion="nod" />,
@@ -1266,8 +1229,49 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     </View>
   );
 
+
+  const obs = useObs();
+  const streamWake = useRef(() => {});
+  // Stream to Laptop / OBS: the laptop panel moves the same controls as the buttons here, and sees what they show.
+  const [zoomNow, setZoomNow] = useState(1);
+  useEffect(() => zoom.subscribe(() => setZoomNow(zoom.get())), [zoom]);
+  setCameraHandler((c: StreamCommand) => {
+    if (typeof c.filter === 'string' && (FILTER_NAMES.includes(c.filter) || luts.find(c.filter))) {
+      setFilterOpen(false);
+      setFilter(c.filter);
+      lastFilter = c.filter;
+    }
+    if (c.beauty && BEAUTY_CONTROLS.some((b) => b.key === c.beauty!.key)) beauty.set(c.beauty.key as BeautyKey, c.beauty.value);
+    if (c.beautyReset) beauty.reset();
+    if ((c.facing === 'front' || c.facing === 'back') && c.facing !== facingRef.current) flipCamera();
+    if (typeof c.zoom === 'number') zoom.set(Math.round(clampZoom(c.zoom, topZoomRef.current) * 10) / 10);
+    if (typeof c.ev === 'number') changeBrightness(Math.max(-1, Math.min(1, c.ev)));
+    if (typeof c.wb === 'string' && WHITE_VALUES.includes(c.wb)) setWhite(c.wb);
+    if (typeof c.focusLock === 'boolean') {
+      focusOn(0.5, 0.5, { x: width / 2, y: frame.top + frame.height / 2 }, c.focusLock);
+      fadeRing(c.focusLock);
+    }
+  });
+  useEffect(() => () => setCameraHandler(null), []);
+  useEffect(() => {
+    reportCamera({
+      filter,
+      filters: [...FILTER_NAMES.map((f) => ({ value: f, label: f })), ...luts.luts.map((l) => ({ value: l.path, label: l.name }))],
+      beauty: beauty.values,
+      beautyControls: BEAUTY_CONTROLS,
+      facing,
+      zoom: zoomNow,
+      maxZoom: topZoom,
+      ev: brightness,
+      wb: white,
+      wbChoices: WHITE_VALUES,
+      focusLocked: focus?.locked ?? false,
+    });
+  }, [filter, luts.luts, beauty.values, facing, zoomNow, topZoom, brightness, white, focus?.locked]);
+  useEffect(() => () => reportCamera(null), []);
+
   return (
-    <View style={styles.root} onLayout={(e) => setHeight(e.nativeEvent.layout.height)} {...swipe.panHandlers}>
+    <View style={styles.root} onLayout={(e) => setHeight(e.nativeEvent.layout.height)} onTouchStart={() => streamWake.current()} {...swipe.panHandlers}>
       {/* The picture, with everything drawn on it, in the exact shape that is saved. The camera is off on the More page. */}
       {!onMorePage && (
         <Animated.View style={[styles.frame, { top: liveTop, height: liveHeight }]}>
@@ -1415,7 +1419,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         />
       )}
       {stripShown && (
-        <ClipStrip vlog={vlog} bottom={controlsHeight + (fullView ? TOP_BAR_HEIGHT : 0) + 6} onOpen={setVlogPlayer} onExport={exportVlog} />
+        <FolderChip vlog={vlog} bottom={controlsHeight + (fullView ? TOP_BAR_HEIGHT : 0) + 10} onPress={() => setVlogOpen(true)} />
       )}
 
       {/* Focus circle at the tap point, with the brightness sun and the white balance button */}
@@ -1514,7 +1518,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       {/* Beauty, one tap away in every photo and video mode: a small button at the bottom left of the picture.
           It moves up over the Pro ruler and the Dual Video / Image BG bars, so it never covers their buttons. */}
       {!onMorePage && !modeInfo?.noFilter && !isRecording && !filterOpen && (
-        <View style={[styles.sideButtons, { top: Math.min(Math.min(frame.top + frame.height - coveredByControls, fullView ? controlsTop - TOP_BAR_HEIGHT : Infinity) - (hasBlur && !beautyOpen ? 146 : 46) - (beautyOpen ? 0 : proKey ? 100 : (isDual && (settings.dualShowLayouts || settings.dualShowShape)) || isBackdrop ? 56 : 0), stripShown ? controlsTop - (fullView ? TOP_BAR_HEIGHT : 0) - 152 : Infinity) }]}>
+        <View style={[styles.sideButtons, { top: Math.min(Math.min(frame.top + frame.height - coveredByControls, fullView ? controlsTop - TOP_BAR_HEIGHT : Infinity) - (hasBlur && !beautyOpen ? 146 : 46) - (beautyOpen ? 0 : proKey ? 100 : (isDual && (settings.dualShowLayouts || settings.dualShowShape)) || isBackdrop ? 56 : 0), stripShown ? controlsTop - (fullView ? TOP_BAR_HEIGHT : 0) - 100 : Infinity) }]}>
           <SideButton label="Beauty" icon={WandSparkles} on={isBeautyOn(beauty.values) || beautyOpen} onPress={beautyOpen ? closeBeauty : openBeauty} motion="wiggle" />
         </View>
       )}
@@ -1705,256 +1709,78 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
           </View>
         )}
 
-        <View style={styles.shutterRow}>
-          {isRecording && liveLook ? (
-            <View>
-              <RoundIcon label={isPaused ? 'Resume' : 'Pause'} icon={isPaused ? Play : Pause} onPress={togglePause} size={46} />
-              {settings.recordAudio && (
-                <View style={styles.muteSlot}>
-                  <RoundIcon label={micMuted ? 'Unmute sound' : 'Mute sound'} icon={micMuted ? MicOff : Mic} onPress={toggleMute} size={46} motion="wiggle" />
-                </View>
-              )}
-            </View>
-          ) : (
-          <Pressable onPress={() => staysHere() || onOpenGallery()} disabled={isRecording} style={isRecording && styles.hidden}>
-            <Animated.View style={[styles.thumb, { transform: [{ scale: thumbScale }] }]}>
-              {lastShot?.type === 'photo' ? (
-                <Image source={{ uri: lastShot.uri }} style={styles.thumbImage} />
-              ) : (
-                <AnimatedIcon icon={Images} size={19} strokeWidth={1.75} />
-              )}
-            </Animated.View>
-          </Pressable>
-          )}
-
-          <Pressable
-            onPress={handleShutter}
-            disabled={onMorePage || isScan}
-            style={onMorePage || isScan ? styles.hidden : undefined} // while taking, the spinning ring shows it is busy
-            onPressIn={() => spring(shutterScale, 0.9).start()}
-            onPressOut={() => spring(shutterScale, 1).start()}
-          >
-            <Animated.View style={[styles.shutterOuter, { transform: [{ scale: shutterScale }] }]}>
-              <Animated.View
-                style={{
-                  // Photo: orange circle. Video: red circle, the same size (a small dot looked like recording). A red square while recording.
-                  width: isRecording ? 28 : 62,
-                  height: isRecording ? 28 : 62,
-                  borderRadius: isRecording ? 7 : 31,
-                  backgroundColor: innerColor,
-                  opacity: taking ? 0.6 : 1,
-                }}
-              />
-              {taking && <ShutterSpinner color={isVideo ? '#FF3B30' : ACCENT} />}
-            </Animated.View>
-          </Pressable>
-
-          {isRecording && !liveLook ? (
-            <View>
-              {canPause ? (
-                <RoundIcon label={isPaused ? 'Resume' : 'Pause'} icon={isPaused ? Play : Pause} onPress={togglePause} size={46} />
-              ) : (
-                <View style={styles.flipSpacer} />
-              )}
-              {settings.recordAudio && mode !== 'Time Lapse' && (
-                <View style={styles.muteSlotLeft}>
-                  <RoundIcon label={micMuted ? 'Unmute sound (starts a new clip)' : 'Mute sound (starts a new clip)'} icon={micMuted ? MicOff : Mic} onPress={toggleMute} size={46} motion="wiggle" />
-                </View>
-              )}
-            </View>
-          ) : (
-            // Dual Video always uses both cameras, so this button swaps where they sit instead of turning the camera.
-            <Pressable
-              onPress={isDual ? () => changeDual({ swap: !dual.swap }) : flipCamera}
-              disabled={onMorePage}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel={isDual ? 'Switch views' : 'Turn camera'}
-              style={[styles.flip, onMorePage && styles.hidden]}
-            >
-              <AnimatedIcon icon={isDual ? ArrowLeftRight : SwitchCamera} size={21} strokeWidth={1.75} motion="spin" trigger={isDual ? String(dual.swap) : facing} />
-            </Pressable>
-          )}
-        </View>
+        <ShutterRow
+          isRecording={isRecording}
+          isPaused={isPaused}
+          canPause={canPause}
+          micMuted={micMuted}
+          showMute={settings.recordAudio && mode !== 'Time Lapse'}
+          liveLook={liveLook}
+          isVideo={isVideo}
+          taking={taking}
+          hideShutter={onMorePage || isScan}
+          hideFlip={onMorePage}
+          isDual={isDual}
+          flipKey={isDual ? String(dual.swap) : facing}
+          innerColor={innerColor}
+          thumbScale={thumbScale}
+          lastShot={lastShot}
+          onShutter={handleShutter}
+          onPause={togglePause}
+          onMute={toggleMute}
+          onFlip={isDual ? () => changeDual({ swap: !dual.swap }) : flipCamera}
+          onGallery={() => staysHere() || onOpenGallery()}
+        />
       </View>
 
       {/* Bottom sheets */}
-      <Sheet visible={sheet === 'flash'} title="Flash" onClose={() => setSheet(null)}>
-        <OptionCards
-          value={flash}
-          onPick={pickAndClose(setFlash)}
-          options={FLASH_OPTIONS.map((o) => ({
-            value: o.mode,
-            label: o.label,
-            caption: o.label,
-            visual: (on) => <AnimatedIcon icon={o.icon} size={26} color={on ? ACCENT : '#FFF'} motion="zap" trigger={on} />,
-          }))}
-        />
-      </Sheet>
-
-      <Sheet visible={sheet === 'timer'} title="Timer" onClose={() => setSheet(null)}>
-        <OptionCards
-          value={timer}
-          onPick={pickAndClose(setTimer)}
-          options={TIMERS.map((t) => ({
-            value: t,
-            label: t ? `${t} seconds` : 'Off',
-            caption: t ? 'seconds' : 'Off',
-            visual: (on) =>
-              t ? <BigValue value={`${t}`} on={on} /> : <AnimatedIcon icon={TimerOff} size={26} color={on ? ACCENT : '#FFF'} motion="wiggle" trigger={on} />,
-          }))}
-        />
-      </Sheet>
-
-      <Sheet visible={sheet === 'ratio'} title="Aspect Ratio" onClose={() => setSheet(null)}>
-        <OptionCards
-          value={ratioKey}
-          onPick={pickAndClose(setRatioKey)}
-          options={RATIOS.map((r) => ({
-            value: r.key,
-            label: r.key,
-            caption: r.key,
-            visual: (on) => (
-              <View style={[styles.ratioShape, { width: r.shape[0], height: r.shape[1] }, on && { borderColor: ACCENT }]} />
-            ),
-          }))}
-        />
-      </Sheet>
-
-      <Sheet
-        visible={sheet === 'resolution'}
-        title={isVideo ? 'Video Resolution' : 'Photo Resolution'}
+      <PickSheets
+        open={sheet}
         onClose={() => setSheet(null)}
-      >
-        <OptionCards
-          value={resolution}
-          onPick={pickAndClose(setResolution)}
-          options={
-            isVideo
-              ? videoResolutions.map((r) => ({
-                  value: r,
-                  label: r,
-                  caption: r === '4K' ? 'Sharpest' : r === '1080p' ? 'Full HD' : 'Smallest',
-                  visual: (on) => <BigValue value={r.replace('p', '')} unit={r.endsWith('p') ? 'p' : undefined} on={on} />,
-                }))
-              : photoSizes.map((p) => ({
-                  value: p.label,
-                  label: p.label,
-                  caption: p.size.replace('x', ' × '),
-                  visual: (on) => <BigValue value={p.label.replace('MP', '')} unit="MP" on={on} />,
-                }))
-          }
-        />
-      </Sheet>
+        flash={flash}
+        onFlash={setFlash}
+        timer={timer}
+        onTimer={setTimer}
+        ratioKey={ratioKey}
+        onRatio={setRatioKey}
+        resolution={resolution}
+        onResolution={setResolution}
+        isVideo={isVideo}
+        videoResolutions={videoResolutions}
+        photoSizes={photoSizes}
+      />
 
-      {/* Opened by the arrow in the top row. A tap switches to the next value; the sheet stays open. */}
-      <Sheet visible={sheet === 'quick'} title="Quick Settings" onClose={() => setSheet(null)}>
-        <View style={styles.moreGrid}>
-          <QuickTile
-            icon={flash === 'off' ? ZapOff : Zap}
-            name="Flash"
-            value={FLASH_OPTIONS.find((o) => o.mode === flash)?.label}
-            on={flash === 'on'}
-            motion="zap"
-            onPress={() => setFlash(nextOf(FLASH_OPTIONS.map((o) => o.mode), flash))}
-          />
-          <QuickTile icon={Timer} name="Timer" value={timer ? `${timer}s` : 'Off'} on={timer > 0} motion="wiggle" onPress={() => setTimer(nextOf(TIMERS, timer))} />
-          <QuickTile
-            icon={Thermometer}
-            name="White balance"
-            value={white === 'Auto' ? 'Auto' : whiteName(white).split(' · ')[1]}
-            on={white !== 'Auto'}
-            motion="wiggle"
-            onPress={() => setWhite(nextOf(WHITE_VALUES, white))}
-          />
-          <QuickTile icon={Grid3x3} name="Grid" value={settings.gridStyle} on={settings.gridStyle !== 'Off'} onPress={nextGrid} />
-          {!modeInfo?.ratio && !vlogFormat && <QuickTile icon={Crop} name="Ratio" value={ratioKey} onPress={() => setRatioKey(nextOf(RATIOS.map((r) => r.key), ratioKey))} />}
-          {!modeInfo?.fixedSize && !vlogFormat && (
-            <QuickTile
-              icon={ImageIcon}
-              name="Resolution"
-              value={resolution}
-              onPress={() => resolutionOptions.length > 0 && setResolution(nextOf(resolutionOptions, resolution))}
-            />
-          )}
-          {mode === 'Photo' && (
-            <QuickTile icon={Sun} name="HDR" value={onOff(settings.mergeHdr)} on={settings.mergeHdr} motion="spin" onPress={() => settings.set('mergeHdr', !settings.mergeHdr)} />
-          )}
-          <QuickTile
-            icon={Sparkles}
-            name="Filters"
-            value={luts.nameOf(filter)}
-            on={filter !== 'Original'}
-            motion="zap"
-            onPress={() => {
-              setSheet(null);
-              openFilters();
-            }}
-          />
-          {!modeInfo?.noFilter && (
-            <QuickTile
-              icon={Smile}
-              name="Beauty"
-              value={isBeautyOn(beauty.values) ? 'On' : 'Off'}
-              on={isBeautyOn(beauty.values)}
-              motion="nod"
-              onPress={() => {
-                setSheet(null);
-                openBeauty();
-              }}
-            />
-          )}
-          {liveLook && (
-            <QuickTile
-              icon={ScrollText}
-              name="Teleprompter"
-              value={onOff(settings.prompterOn)}
-              on={settings.prompterOn}
-              motion="nod"
-              onPress={() => {
-                settings.set('prompterOn', !settings.prompterOn);
-                if (!settings.prompterOn && !settings.prompterScript.trim()) {
-                  setSheet(null);
-                  setScriptOpen(true);
-                }
-              }}
-            />
-          )}
-          {liveLook && (
-            <>
-              <QuickTile icon={Rows3} name="Zebra" value={onOff(settings.zebra)} on={settings.zebra} motion="wiggle" onPress={() => settings.set('zebra', !settings.zebra)} />
-              <QuickTile icon={FocusIcon} name="Peaking" value={onOff(settings.peaking)} on={settings.peaking} motion="nod" onPress={() => settings.set('peaking', !settings.peaking)} />
-              <QuickTile icon={BarChart3} name="Histogram" value={onOff(settings.histogram)} on={settings.histogram} motion="nod" onPress={() => settings.set('histogram', !settings.histogram)} />
-            </>
-          )}
-          <QuickTile
-            icon={settings.shutterSound ? Volume2 : VolumeX}
-            name="Sound"
-            value={onOff(settings.shutterSound)}
-            on={settings.shutterSound}
-            onPress={() => settings.set('shutterSound', !settings.shutterSound)}
-          />
-          {!isVideo && (
-            <QuickTile icon={Hand} name="Tap to Shoot" value={onOff(settings.tapToShoot)} on={settings.tapToShoot} motion="nod" onPress={() => settings.set('tapToShoot', !settings.tapToShoot)} />
-          )}
-          <QuickTile icon={Stamp} name="Watermark" value={onOff(settings.watermark)} on={settings.watermark} motion="nod" onPress={() => settings.set('watermark', !settings.watermark)} />
-          <QuickTile icon={Vibrate} name="Vibration" value={onOff(settings.haptics)} on={settings.haptics} motion="wiggle" onPress={() => settings.set('haptics', !settings.haptics)} />
-          <QuickTile
-            icon={Settings}
-            name="All Settings"
-            motion="spin"
-            onPress={() => {
-              setSheet(null);
-              onOpenSettings();
-            }}
-          />
-        </View>
-      </Sheet>
+      <QuickSheet
+        visible={sheet === 'quick'}
+        onClose={() => setSheet(null)}
+        flash={flash}
+        onFlash={setFlash}
+        timer={timer}
+        onTimer={setTimer}
+        white={white}
+        onWhite={setWhite}
+        ratioKey={!modeInfo?.ratio ? ratioKey : null}
+        onRatio={setRatioKey}
+        resolution={!modeInfo?.fixedSize ? resolution : null}
+        resolutionOptions={resolutionOptions}
+        onResolution={setResolution}
+        isPhoto={mode === 'Photo'}
+        isVideo={isVideo}
+        liveLook={liveLook}
+        filterName={luts.nameOf(filter)}
+        filterOn={filter !== 'Original'}
+        beautyOn={modeInfo?.noFilter ? null : isBeautyOn(beauty.values)}
+        onFilters={openFilters}
+        onBeauty={openBeauty}
+        onScript={() => setScriptOpen(true)}
+        onAllSettings={onOpenSettings}
+      />
 
-      {vlogPlayer !== null && <VlogPlayer vlog={vlog} start={vlogPlayer} onClose={closeVlogPlayer} />}
+      {vlogOpen && <VlogLibrary vlog={vlog} onClose={closeVlog} />}
       <ScriptSheet visible={scriptOpen} onClose={() => setScriptOpen(false)} />
       <ModeEditor visible={modesOpen} onClose={() => setModesOpen(false)} />
       <ToastHost top={Math.max(frame.top, insets.top + TOP_BAR_HEIGHT) + 10} />
+      <StreamLive obs={obs} wake={streamWake} keepOn={isRecording} />
     </View>
   );
 }

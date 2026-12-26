@@ -47,6 +47,13 @@ type NativeModule = {
   remoteMicStop(): void;
   remoteMicState(): RemoteMicState;
   remoteMicQr(text: string): string;
+  obsStart(long: number, short: number, fps: number, held: number, sound: boolean): void;
+  obsQuality(long: number, short: number, fps: number): void;
+  obsReport(json: string): void;
+  obsStop(): void;
+  obsState(): ObsState;
+  obsTurned(degrees: number): void;
+  obsNewCode(): void;
   watchPlace(on: boolean): Promise<void>;
   tagPlace(uri: string, video: boolean): Promise<boolean>;
   stampPhoto(uri: string, text: string, quality: number): Promise<string>;
@@ -56,6 +63,7 @@ type NativeModule = {
   addListener(event: 'onVolumeKey', listener: (e: { up: boolean; held: boolean }) => void): { remove(): void };
   addListener(event: 'onTilt', listener: (e: { degrees: number | null }) => void): { remove(): void };
   addListener(event: 'onRemoteMic', listener: (e: RemoteMicState) => void): { remove(): void };
+  addListener(event: 'onObs', listener: (e: ObsState | { command: string }) => void): { remove(): void };
   videoAbilities(): VideoAbilities;
   addListener(event: 'onMicrophones', listener: (e: { list: string[] }) => void): { remove(): void };
   addListener(event: 'onSlowMotion' | 'onJoin', listener: (e: { percent: number }) => void): { remove(): void };
@@ -348,4 +356,40 @@ export async function slowDown(uri: string, factor: number, matrix: ColorMatrix 
   } finally {
     listener.remove();
   }
+}
+
+/** The camera picture sent live to laptops, shown in OBS as a Browser Source. */
+export type ObsState = {
+  /** off, starting, waiting (for a laptop), live or error */
+  state: 'off' | 'starting' | 'waiting' | 'live' | 'error';
+  /** The page to add in OBS as a Browser Source. It stays the same between streams. */
+  link: string;
+  /** The same pairing as a short code to type on the laptop: K7QM-4XPA. */
+  code: string;
+  message: string;
+  width: number;
+  height: number;
+  fps: number;
+  sound: boolean;
+  /** Laptop pages watching now. */
+  viewers: number;
+};
+/** Starts the stream. `long` and `short` are the picture size, `held` how the phone is turned (0, 90, 180, 270). */
+export const obsStart = bind('obsStart');
+export const obsStop = bind('obsStop');
+export const obsState = bind('obsState');
+/** New size or frame rate, without dropping the laptops. */
+export const obsQuality = bind('obsQuality');
+/** The camera's state as JSON, for the laptop control panel. */
+export const obsReport = bind('obsReport');
+/** Tells the stream the phone was turned, so the laptop picture turns with it. */
+export const obsTurned = bind('obsTurned');
+export const obsNewCode = bind('obsNewCode');
+/** Calls `changed` on every change of the stream, and `command` with each laptop command (JSON). Returns how to stop. */
+export function watchObs(changed: (state: ObsState) => void, command?: (json: string) => void) {
+  const listener = native.addListener('onObs', (e) => {
+    if ('command' in e) command?.(e.command);
+    else changed(e);
+  });
+  return () => listener.remove();
 }

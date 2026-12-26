@@ -78,3 +78,40 @@ No UI is drawn into it, because the buttons belong to React Native, not to the e
 4. The USB path: local server plus the helper script.
 5. Test on your phone with OBS: the looks match the screen, the delay, a 30-minute heat test, and a reconnect after an
    OBS reload. Flash stays off.
+
+---
+
+## Update 2026-12-26: full stream control (replaces build steps 2 and 3)
+
+Confirmed answers:
+- Control from: **both** the laptop page and the phone, kept in sync.
+- Controls: look + beauty, mirror + camera, quality + sound, exposure + focus.
+- Mirror: **same as the phone screen** (one setting, `mirrorFront`).
+
+### How it works
+1. The stream connection gets a second lane, a WebRTC data channel `ctl`, next to the picture.
+2. Laptop page → phone: `{ "set": { "filter": "Warm" } }`, `{ "beauty": { "smooth": 60 } }`, `{ "facing": "front" }`, `{ "zoom": 2 }`, `{ "ev": 0.7 }`, `{ "wb": "Daylight" }`, `{ "focusLock": true }`, `{ "mirror": true }`, `{ "quality": { "height": 1080, "fps": 60 } }`, `{ "sound": true }`.
+3. Phone (Kotlin `StreamOut`) passes each command to JS as an `onObs` event `{ command }`. `CameraScreen` applies it with the same state setters its own buttons use, so phone screen and stream change together.
+4. Phone → laptop: on every change `CameraScreen` sends a state snapshot (`obsReport`) over the same lane: current filter, the list of filters, beauty values, facing, zoom range, EV, WB, focus lock, mirror, quality, sound. The laptop panel redraws from it, so both sides always match.
+
+### Laptop page
+- Clean full-screen picture stays the default, so OBS shows no panel.
+- The panel opens on `?panel` or a gear button that hides after 3 s without mouse movement. Add the plain link to OBS; open the `?panel` link in a normal browser tab as a remote control. Both tabs can be open at once: each answers its own offer. The phone keeps up to two viewers.
+- Sections: Look (filter grid), Beauty (one slider per control, on/off), Camera (front/back, zoom slider, mirror), Exposure (EV slider, WB choices, focus lock), Quality (720p/1080p, 30/60 fps), Sound (on/off).
+
+### Phone
+- Settings → Video → STREAM page: on/off, link + copy, quality, sound, mirror. Look, beauty, zoom and exposure are already on the camera screen, so the phone uses those.
+- LIVE pill on the camera screen while a laptop watches; screen dims after 20 s of no touch (from the first plan).
+
+### Quality and sound
+- Quality change: the phone resizes its stream surface; no new connection needed.
+- 60 fps only where the camera supports it; otherwise the choice is greyed out.
+- Sound: phone mic as an audio track on the stream. The iPhone remote mic as the stream's sound is out of scope for now.
+
+### Out of scope
+- USB path (still later). Recording while streaming keeps working but is not tuned.
+
+### Checks
+- Laptop: each control changes the picture and the phone screen within 0.5 s.
+- Phone: changing a look on the phone updates the laptop panel.
+- Flash and torch stay off in every test.

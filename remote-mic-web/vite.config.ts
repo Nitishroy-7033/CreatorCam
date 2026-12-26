@@ -13,6 +13,10 @@ function devApi(): Plugin {
           req.url = '/index.html';
           return next();
         }
+        if (url.startsWith('/obs/') || url === '/obs' || url.startsWith('/obs?')) {
+          req.url = '/obs.html';
+          return next();
+        }
         if (!url.startsWith('/api/room')) return next();
         const path = new URL(url, 'http://x').pathname;
         const file = /^\/api\/room\/?$/.test(path)
@@ -47,6 +51,6 @@ function readBody(req: IncomingMessage) {
 export default defineConfig({
   plugins: [devApi()],
   build: {
-    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), receiver: resolve(__dirname, 'receiver.html') } },
+    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), receiver: resolve(__dirname, 'receiver.html'), obs: resolve(__dirname, 'obs.html') } },
   },
 });

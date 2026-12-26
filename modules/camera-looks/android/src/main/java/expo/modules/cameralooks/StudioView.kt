@@ -475,7 +475,10 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
       if (degrees == ORIENTATION_UNKNOWN) return
       val near = (degrees + 45) / 90 * 90 % 360
       val away = abs(degrees - near).let { minOf(it, 360 - it) }
-      if (away < 35) held = near
+      if (away < 35 && held != near) {
+        held = near
+        StreamOut.turned(near) // the laptop picture stands the same way as the phone
+      }
     }
   }
 

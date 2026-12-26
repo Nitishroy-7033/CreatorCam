@@ -1,7 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "rewrites": [{ "source": "/c/:code", "destination": "/index.html" }],
+  "rewrites": [
+    { "source": "/c/:code", "destination": "/index.html" },
+    { "source": "/obs/:code", "destination": "/obs.html" },
+    { "source": "/obs", "destination": "/obs.html" }
+  ],
   "headers": [
     {
       "source": "/(.*)",
