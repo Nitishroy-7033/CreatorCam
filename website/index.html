@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Creator Camera: a camera for content creators</title>
+    <meta name="description" content="An Android camera with 16 modes, live looks, a teleprompter, front and back in one video, a wireless mic from any phone, and a live feed to OBS." />
+    <meta name="theme-color" content="#000000" />
+    <meta property="og:title" content="Creator Camera" />
+    <meta property="og:description" content="A camera for content creators. 16 modes, one Android app." />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <link rel="preload" as="image" href="/scenes/golden-wide.webp" fetchpriority="high" />
+    <script>
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.documentElement.classList.add('motion');
+    </script>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#modes">Skip to the features</a>
+    <svg width="0" height="0" class="defs" aria-hidden="true"><defs id="look-defs"></defs></svg>
+
+    <header class="nav">
+      <a class="brand" href="#top"><img src="/logo.svg" alt="" width="30" height="30" />Creator Camera</a>
+      <span class="tc" aria-hidden="true"><b></b><span id="tc">00:00:00:00</span></span>
+      <nav aria-label="Page">
+        <a href="#modes">Modes</a><a href="#video">Video</a><a href="#looks">Looks</a><a href="#stream">Stream</a><a href="#specs">Specs</a>
+      </nav>
+      <a class="btn small" data-apk href="#download"><i data-icon="Download" data-motion="nod"></i><span>Download<span class="apk-word"> APK</span></span></a>
+    </header>
+    <div class="ruler" aria-hidden="true"><b></b></div>
+
+    <main>
+      <section class="hero scene" id="top" style="--len: 290">
+        <div class="stick">
+          <div class="stage">
+            <div class="hero-pic"><img src="/scenes/golden-wide.webp" alt="" /><canvas id="live"></canvas></div>
+            <div id="hero-phone"></div>
+          </div>
+          <div class="iris" aria-hidden="true"></div>
+          <div class="hero-copy">
+            <h1>A camera for content creators.</h1>
+            <div class="hero-side">
+              <p>Shoot, light, voice, script and go live. Sixteen modes in one Android app.</p>
+              <a class="btn" data-apk href="#download"><i data-icon="Download" data-motion="nod"></i>Download APK</a>
+            </div>
+          </div>
+          <ul class="calls">
+            <li>Tap to focus. Hold to lock it. Drag the sun to set the brightness.</li>
+            <li>A live histogram shows the light before you press record.</li>
+            <li>Volume keys can be your shutter, your zoom, or just volume.</li>
+            <li>Four buttons up top, and you choose what they do.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="modes scene" id="modes" style="--len: 400">
+        <div class="stick">
+          <h2>Sixteen modes.<br />Keep the ones you use.</h2>
+          <p class="modes-lead">Drag the modes you love into the camera row, in your order. The rest wait on the More page.</p>
+          <div id="modes-phone"></div>
+          <div class="mode-say" aria-live="off"><span id="mode-ico"></span><p id="mode-text"></p></div>
+          <div class="mode-row"><div class="mode-track" id="mode-track"></div></div>
+        </div>
+      </section>
+
+      <section class="video scene" id="video" style="--len: 460">
+        <div class="stick">
+          <div class="frame">
+            <div class="flip">
+              <div class="side back"><img class="fill" src="/photos/peak-wide.webp" alt="A mountain road in the viewfinder" loading="lazy" /><img class="fill zebra" src="/scenes/peak-zebra.webp" alt="" loading="lazy" /><img class="fill peaking" src="/scenes/peak-peaking.webp" alt="" loading="lazy" /></div>
+              <div class="side front"><img class="fill" src="/photos/studio-wide.webp" alt="" loading="lazy" /><img class="person" src="/scenes/creator.webp" alt="A creator filming themselves with the front camera" loading="lazy" /></div>
+            </div>
+            <div class="hud" aria-hidden="true"><span id="v-rec"></span><span id="v-size">4K</span><span id="v-codec">H.265</span><span id="v-rate">10 Mbps</span><span id="v-look">Original</span></div>
+            <div id="v-histo" aria-hidden="true"></div>
+          </div>
+          <ol class="steps">
+            <li><h2>4K, at your bitrate.</h2><p>Choose H.265 or H.264, then let the app pick the bitrate or set it yourself, from 10 to 100 Mbps. Your phone decides the ceiling.</p></li>
+            <li><h2>Turn around mid-sentence.</h2><p>Flip from back to front while recording. It stays one file, with no cut and no second clip to join.</p></li>
+            <li><h2>See what is too bright.</h2><p>Zebra stripes mark the parts that will burn out. They stay on your screen and never reach the video.</p></li>
+            <li><h2>See what is sharp.</h2><p>Focus peaking outlines every crisp edge in red, green or white, so you know before you press record.</p></li>
+            <li><h2>Finished when you stop.</h2><p>Your look, beauty settings and watermark are recorded live into the file. There is nothing to render afterwards.</p></li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="looks" id="looks">
+        <div class="wrap looks-head">
+          <h2>Twelve looks, or bring your own.</h2>
+          <p>These are the app’s real colours, running on this page. Drag the line, pick a look, change its strength. Import any <code>.cube</code> LUT to add yours.</p>
+        </div>
+        <div class="compare" id="compare">
+          <img src="/photos/garlands-wide.webp" alt="The photo without a look" loading="lazy" />
+          <img class="after" src="/photos/garlands-wide.webp" alt="The same photo with the chosen look" loading="lazy" />
+          <span class="tag l" aria-hidden="true">Original</span><span class="tag r" id="look-name" aria-hidden="true">Cinema</span>
+          <span class="split" aria-hidden="true"></span>
+          <input type="range" min="0" max="100" value="96" step="0.1" id="wipe" aria-label="How much of the picture shows the look" />
+          <div class="tries" id="look-photos" role="group" aria-label="Try it on another photo"></div>
+        </div>
+        <div class="wrap looks-bar">
+          <div class="look-list" id="look-list" role="group" aria-label="Looks"></div>
+          <label class="strength">Strength <output id="str-out">100</output><input type="range" min="0" max="100" value="100" id="strength" /></label>
+        </div>
+      </section>
+
+      <section class="pro scene" id="pro" style="--len: 310">
+        <div class="stick">
+          <div class="lens" id="lens"></div>
+          <div class="pro-copy">
+            <h2>Take the light into your own hands.</h2>
+            <p>Set one by hand and the camera follows with the other. Exposure goes from −2 to +2. Save RAW where your phone supports it.</p>
+            <dl class="reads">
+              <div data-k="iso"><dt>ISO</dt><dd>100</dd></div>
+              <div data-k="s"><dt>Shutter</dt><dd>1/1000</dd></div>
+              <div data-k="wb"><dt>White balance</dt><dd>2800K</dd></div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="dual scene" id="dual" style="--len: 290">
+        <div class="stick wrap">
+          <div class="dual-copy">
+            <h2>Both sides of the story.</h2>
+            <p>Front and back record together into one video. Swap them, round the corners, or drop yourself into a circle.</p>
+            <ul class="layouts" id="layouts"></ul>
+          </div>
+          <div class="dual-pic" id="dual-pic" role="img" aria-label="Front and back camera shown together, changing between five layouts">
+            <div class="pane back"><img src="/photos/beach.webp" alt="" loading="lazy" /></div>
+            <div class="pane front"><img class="fill" src="/photos/cafe.webp" alt="" loading="lazy" /><img class="person" src="/scenes/creator-shut.webp" alt="" loading="lazy" /><img class="person talk" src="/scenes/creator.webp" alt="" loading="lazy" /></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="imgbg wrap">
+        <div class="imgbg-card" id="imgbg">
+          <img class="fill" id="bg-pic" src="/photos/night-wide.webp" alt="A picture chosen as the background" loading="lazy" />
+          <div class="tries" id="bg-photos" role="group" aria-label="Pick the background"></div>
+          <button class="me" id="me" aria-label="You, over the picture. Drag to move, or use the arrow keys."><img class="fill" src="/photos/cafe.webp" alt="" loading="lazy" /><img class="person" src="/scenes/maya.webp" alt="" loading="lazy" /></button>
+        </div>
+        <div class="imgbg-copy">
+          <h2>Stand in front of anything.</h2>
+          <p>Pick a picture and put yourself on top of it. Move and resize yourself at any time, even while recording. Go on, drag.</p>
+          <div class="seg" id="me-shape" role="group" aria-label="Shape"><button aria-pressed="true">Circle</button><button aria-pressed="false">Box</button><button aria-pressed="false">Square</button></div>
+          <label class="strength">Size<input type="range" min="22" max="62" value="40" id="me-size" /></label>
+        </div>
+      </section>
+
+      <section class="prompt scene" id="prompter" style="--len: 240">
+        <div class="stick wrap">
+          <div class="prompt-copy">
+            <h2>Your lines, right beside the lens.</h2>
+            <p>The teleprompter floats over the picture while you record. Viewers never see it.</p>
+            <ul class="plain">
+              <li>Ten speeds, three text sizes</li>
+              <li>Runs by itself, or scroll it by hand</li>
+              <li>Tap to pause, drag to move</li>
+              <li>Mirrored text for a mirror rig</li>
+              <li>Counts your words and the time to read them</li>
+            </ul>
+          </div>
+          <figure><div class="shot">
+            <img class="fill" src="/photos/studio.webp" alt="" loading="lazy" /><img class="person" src="/scenes/creator-shut.webp" alt="" loading="lazy" /><img class="person talk" src="/scenes/creator.webp" alt="" loading="lazy" />
+            <div class="prompter"><div class="script" id="script">Hi everyone, welcome back. Today I am packing one small bag for a whole week of filming. No lights, no laptop, no second camera. Just this phone, a clip-on mic and a plan. Let me show you what goes in first, and what I always leave at home.</div></div>
+          </div><figcaption>What you see</figcaption></figure>
+          <figure><div class="shot"><img class="fill" src="/photos/studio.webp" alt="" loading="lazy" /><img class="person" src="/scenes/creator-shut.webp" alt="" loading="lazy" /><img class="person talk" src="/scenes/creator.webp" alt="" loading="lazy" /></div><figcaption>What gets saved</figcaption></figure>
+        </div>
+      </section>
+
+      <section class="audio" id="audio">
+        <canvas id="wave" aria-hidden="true"></canvas>
+        <div class="wrap audio-grid">
+          <div>
+            <h2>Any phone is a wireless mic.</h2>
+            <p>Scan a code with a second phone, open the page in its browser and clip it to your shirt. Nothing to install, and iPhones work too. Both phones stay on the same Wi-Fi.</p>
+            <p>Lost a bit of signal? The second phone can keep a full-quality copy that replaces the live sound after you stop.</p>
+          </div>
+          <div class="pair" id="pair" role="img" aria-label="A second phone sends its sound to the camera phone"></div>
+          <div class="gain">
+            <h3>Gain</h3>
+            <div class="seg" id="gain" role="group" aria-label="Microphone gain"><button aria-pressed="false">Low</button><button aria-pressed="true">Normal</button><button aria-pressed="false">High</button></div>
+            <p>Loud peaks are held back on their own, so a sudden laugh does not crackle.</p>
+          </div>
+          <ul class="mics">
+            <li><i data-icon="Smartphone" data-motion="pop"></i>Phone mic</li><li><i data-icon="Cable" data-motion="wiggle"></i>Wired</li><li><i data-icon="Usb" data-motion="nod"></i>USB</li><li><i data-icon="Bluetooth" data-motion="zap"></i>Bluetooth</li><li><i data-icon="Mic" data-motion="wiggle"></i>Another phone</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="stream" id="stream">
+        <div class="wrap stream-head">
+          <h2>Go live through OBS, with no cable.</h2>
+          <p>Your phone becomes a camera in OBS over Wi-Fi, in up to 1080p. Paste one link as a Browser Source. It stays the same every time, and reconnects by itself.</p>
+        </div>
+        <div class="wrap rig" id="rig">
+          <div id="rig-phone"></div>
+          <svg class="wire" viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true"><path class="w0" d="M0 60 C70 60 90 22 200 34" /><path class="w1" pathLength="1" d="M0 60 C70 60 90 22 200 34" /></svg>
+          <div class="laptop">
+            <div class="lid">
+              <div class="feed"><span class="live-tag">Live</span><span class="feed-stats">1080p · 30 fps · <span id="mbps">7.8</span> Mbps</span></div>
+              <div class="panel">
+                <h3>Camera controls</h3>
+                <span class="lab">Camera</span><div class="seg" id="r-cam" role="group" aria-label="Camera"><button aria-pressed="true">Front</button><button aria-pressed="false">Back</button></div>
+                <span class="lab">Look</span><div class="r-looks" id="r-looks" role="group" aria-label="Look"></div>
+                <label class="lab">Zoom<input type="range" min="1" max="2.2" step="0.01" value="1" id="r-zoom" /></label>
+                <label class="lab">Exposure<input type="range" min="0.55" max="1.5" step="0.01" value="1" id="r-exp" /></label>
+              </div>
+            </div>
+            <div class="base"></div>
+          </div>
+        </div>
+        <p class="wrap rig-note">Try the panel: change it on the laptop and the phone follows. While you are live, the phone locks its own buttons and dims its screen.</p>
+      </section>
+
+      <section class="vlog scene" id="vlog" style="--len: 230">
+        <div class="stick">
+          <div class="vlog-copy"><h2>A week of clips, already sorted.</h2><p>Name a folder, start filming, and every clip lands inside. Reorder them, move them between folders, play them in a row, or export them all.</p></div>
+          <div class="clips" id="clips" aria-hidden="true"></div>
+          <div class="folders" id="folders"></div>
+        </div>
+      </section>
+
+      <section class="more wrap" id="more">
+        <h2>And the small things you touch all day.</h2>
+        <div class="bento">
+          <article class="t-beauty"><div class="beauty-pic"><img src="/scenes/creator-side.webp" alt="" loading="lazy" /></div><div><h3>Beauty, in your own amounts</h3><p>Eight controls, four presets, and room to save your own.</p><div class="bars" id="bars"></div></div></article>
+          <article class="t-zoom"><img class="zoomed" src="/photos/peak-small.webp" alt="" loading="lazy" /><h3>A zoom ruler that feels right</h3><p>From 1× to 10×, as far as your phone goes. Even steps at every distance.</p><div class="zoom-ruler" id="zoom-ruler" aria-hidden="true"></div></article>
+          <article class="t-level"><h3>Straight horizons</h3><p>A level line, plus 3×3, 4×4 and golden grids.</p><div class="level" aria-hidden="true"><img src="/photos/camel-wide.webp" alt="" loading="lazy" /><span></span></div></article>
+          <article class="t-focus"><h3>Your focus mark</h3><p>Four shapes, six colours.</p><div class="marks" id="marks"></div></article>
+          <article class="t-mark"><h3>Signed by you</h3><p>Four watermark styles, recorded into the video.</p><div class="signs" aria-hidden="true"><span><img src="/logo.svg" alt="" /></span><span><img src="/logo.svg" alt="" />Your name</span><span>Your name</span><span class="hand">Your name</span></div></article>
+          <article class="t-theme"><h3>Dressed how you like</h3><p>Light, dark or follow the phone. Four accent colours. Curved or flat sliders.</p><div class="curve" aria-hidden="true"></div></article>
+        </div>
+      </section>
+
+      <section class="specs wrap" id="specs">
+        <h2>Specs</h2>
+        <table>
+          <tbody>
+            <tr><th scope="row">Video</th><td>4K, 1080p, 720p. H.265 or H.264. Frame rates your phone reports.</td></tr>
+            <tr><th scope="row">Bitrate</th><td>Auto, or 10, 20, 35, 50, 80, 100 Mbps, up to your phone’s limit</td></tr>
+            <tr><th scope="row">Photo</th><td>JPEG or HEIC, RAW (DNG) where supported, three-shot HDR in Photo mode</td></tr>
+            <tr><th scope="row">Shapes</th><td>4:3, 16:9, 1:1, Full</td></tr>
+            <tr><th scope="row">Manual control</th><td>ISO 100–3200, shutter 1/1000–1 s, exposure ±2, white balance 2800–7500K</td></tr>
+            <tr><th scope="row">Looks</th><td>12 built in, <code>.cube</code> import, strength, brightness, contrast, saturation, warmth</td></tr>
+            <tr><th scope="row">Sound</th><td>Phone, wired, USB, Bluetooth or another phone. Stereo or mono, noise reduction where supported.</td></tr>
+            <tr><th scope="row">Streaming</th><td>Wi-Fi to an OBS Browser Source, 720p or 1080p, 30 fps, or 60 where supported</td></tr>
+            <tr><th scope="row">Recording helpers</th><td>Pause, timer 3, 5 or 10 s, automatic stop from 15 s to 10 min</td></tr>
+            <tr><th scope="row">Needs</th><td>Android 7 or newer. Some live effects need Android 13.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="faq wrap" id="faq">
+        <h2>Good to know</h2>
+        <div>
+          <details name="faq"><summary>Is there an iPhone version?<i data-icon="Plus" data-motion="spin"></i></summary><p>Not today. Creator Camera is an Android app. An iPhone can still join in as a wireless mic, through its browser.</p></details>
+          <details name="faq"><summary>Can I stream straight to YouTube or Twitch?<i data-icon="Plus" data-motion="spin"></i></summary><p>The phone sends its picture to OBS on your computer, and OBS sends it on to YouTube, Twitch or anywhere else it supports.</p></details>
+          <details name="faq"><summary>Will I get 4K and 60 fps?<i data-icon="Plus" data-motion="spin"></i></summary><p>If your phone’s camera offers them to apps, yes. The app only lists sizes and speeds your phone reports.</p></details>
+          <details name="faq"><summary>Does the wireless mic need the internet?<i data-icon="Plus" data-motion="spin"></i></summary><p>The two phones use it to find each other. After that the sound goes directly from one to the other, over the same Wi-Fi.</p></details>
+          <details name="faq"><summary>Can I edit videos in the app?<i data-icon="Plus" data-motion="spin"></i></summary><p>No. Looks, beauty and watermarks are recorded live, and vlog clips are kept in order, ready for the editor you already use.</p></details>
+        </div>
+      </section>
+
+      <section class="end" id="download">
+        <img class="fill" src="/scenes/golden-wide.webp" alt="" loading="lazy" />
+        <div class="end-in">
+          <h2>Press record.</h2>
+          <a class="btn big" data-apk-final href="#download"><i data-icon="Download" data-motion="nod"></i><span>Download APK</span></a>
+          <p id="apk-note">For Android 7 or newer.</p>
+        </div>
+      </section>
+    </main>
+    <footer class="foot wrap"><span class="brand"><img src="/logo.svg" alt="" width="26" height="26" />Creator Camera</span><span>OBS, YouTube and Twitch are trademarks of their owners. <a href="/photos/CREDITS.md">Photo credits</a></span></footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
