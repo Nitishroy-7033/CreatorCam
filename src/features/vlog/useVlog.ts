@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { dropClip, joinClips, keepClip } from '../../../modules/camera-looks/index';
 
 /** One take. `start` and `end` are the part to use, in seconds: whole clips today, ready for the full editor later. */
-export type VlogClip = { uri: string; picture: string; seconds: number; start: number; end: number; look: string; front: boolean };
+export type VlogClip = { uri: string; picture: string; seconds: number; start: number; end: number; look: string; front: boolean; /** When it was recorded (ms). Missing in clips from before it was kept. */ taken?: number };
 /** A named group of clips, for example one trip. New clips go to the active folder. */
 export type VlogFolder = { id: string; name: string; clips: VlogClip[]; created: number };
 type Project = { folders: VlogFolder[]; active: string; trash: string[] };
@@ -136,7 +136,7 @@ export function useVlog() {
       const folderId = latest.current.active;
       const store = async () => {
         const kept = await keepClip(uri);
-        const clip: VlogClip = { ...kept, start: 0, end: kept.seconds, ...info };
+        const clip: VlogClip = { ...kept, start: 0, end: kept.seconds, ...info, taken: Date.now() };
         // The folder may have been deleted meanwhile: the clip then goes to the active one.
         setProject((p) => updateFolder(p, p.folders.some((f) => f.id === folderId) ? folderId : p.active, (f) => ({ ...f, clips: [...f.clips, clip] })));
       };

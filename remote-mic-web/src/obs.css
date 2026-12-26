@@ -153,3 +153,11 @@ kbd { background: rgba(255, 255, 255, .08); border: 1px solid var(--line); borde
 .code-go { border: 0; border-radius: 14px; background: var(--accent); color: #111; font-weight: 700; padding: 0 20px; cursor: pointer; transition: transform .15s; }
 .code-go:hover { transform: scale(1.04); }
 .code-bad { min-height: 18px; margin-top: 10px; color: var(--red); font-size: 12.5px; }
+
+.air { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; border: 0; border-radius: 14px; padding: 12px; cursor: pointer;
+  font-weight: 700; font-size: 14px; background: #ff3b30; color: #fff; box-shadow: 0 4px 18px rgba(255, 59, 48, .35); transition: transform .15s, background .2s; }
+.air:hover:not(:disabled) { transform: scale(1.02); }
+.air:hover:not(:disabled) svg { animation: pop .4s; }
+.air.on { background: rgba(255, 255, 255, .1); color: var(--text); box-shadow: none; }
+.air:disabled { opacity: .4; cursor: default; }
+.pill { min-width: 0; }

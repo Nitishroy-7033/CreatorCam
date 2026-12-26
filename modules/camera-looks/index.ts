@@ -54,6 +54,7 @@ type NativeModule = {
   obsState(): ObsState;
   obsTurned(degrees: number): void;
   obsNewCode(): void;
+  obsPause(on: boolean): void;
   watchPlace(on: boolean): Promise<void>;
   tagPlace(uri: string, video: boolean): Promise<boolean>;
   stampPhoto(uri: string, text: string, quality: number): Promise<string>;
@@ -385,6 +386,7 @@ export const obsReport = bind('obsReport');
 /** Tells the stream the phone was turned, so the laptop picture turns with it. */
 export const obsTurned = bind('obsTurned');
 export const obsNewCode = bind('obsNewCode');
+export const obsPause = bind('obsPause');
 /** Calls `changed` on every change of the stream, and `command` with each laptop command (JSON). Returns how to stop. */
 export function watchObs(changed: (state: ObsState) => void, command?: (json: string) => void) {
   const listener = native.addListener('onObs', (e) => {

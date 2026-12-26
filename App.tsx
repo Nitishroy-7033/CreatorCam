@@ -9,7 +9,7 @@ import { LaunchSplash } from './src/components/LaunchSplash';
 import { PaperIcon } from './src/components/PaperIcon';
 import { useAppPermissions } from './src/features/permissions/useAppPermissions';
 import { CameraScreen } from './src/features/camera/CameraScreen';
-import { StreamSync } from './src/features/stream/streamControl';
+import { StreamSync, useOnAir } from './src/features/stream/streamControl';
 import { CameraSettingsScreen } from './src/features/settings/SettingsScreen';
 import { GalleryScreen } from './src/features/gallery/GalleryScreen';
 import { CameraSettingsProvider } from './src/features/settings/CameraSettings';
@@ -47,6 +47,14 @@ export default function App() {
     askedOnStart.current = true;
     void permissions.requestAll();
   }, [splashDone, permissions.isLoading, permissions.hasUnasked, permissions.requestAll]);
+
+  // Live: the phone stays on the camera, where the stream screen covers everything until Pause.
+  const onAir = useOnAir();
+  useEffect(() => {
+    if (!onAir) return;
+    setIndex(0);
+    setShowPermissions(false);
+  }, [onAir]);
 
   const isDark = mode === 'system' ? systemScheme === 'dark' : mode === 'dark';
   const theme = useMemo(() => createTheme(seed, isDark), [seed, isDark]);

@@ -1,4 +1,4 @@
-import { Radio } from 'lucide-react-native';
+import { Pause, Radio } from 'lucide-react-native';
 import { type MutableRefObject, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,7 +12,7 @@ const DIM_AFTER_MS = 20_000;
  * While a laptop watches: a LIVE pill at the top, and after 20 s without a touch the screen goes dark to save battery.
  * The stream itself keeps going; any touch brings the screen back.
  */
-export function StreamLive({ obs, wake, keepOn }: { obs: ObsState; wake: MutableRefObject<() => void>; keepOn: boolean }) {
+export function StreamLive({ obs, wake, keepOn, paused = false }: { obs: ObsState; wake: MutableRefObject<() => void>; keepOn: boolean; paused?: boolean }) {
   const live = obs.state === 'live';
   const [dim, setDim] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -34,9 +34,9 @@ export function StreamLive({ obs, wake, keepOn }: { obs: ObsState; wake: Mutable
   if (!live) return null;
   return (
     <>
-      <View pointerEvents="none" style={[styles.pill, { top: insets.top + 64 }]}>
-        <AnimatedIcon icon={Radio} size={13} color="#FFF" motion="zap" />
-        <Text style={styles.pillText}>LIVE{obs.viewers > 1 ? ` · ${obs.viewers}` : ''}</Text>
+      <View pointerEvents="none" style={[styles.pill, paused && styles.pillPaused, { top: insets.top + 64 }]}>
+        <AnimatedIcon icon={paused ? Pause : Radio} size={13} color="#FFF" motion={paused ? 'pop' : 'zap'} />
+        <Text style={styles.pillText}>{paused ? 'PAUSED' : 'LIVE'}{obs.viewers > 1 ? ` · ${obs.viewers}` : ''}</Text>
       </View>
       {dim && (
         <Pressable style={styles.dim} onPress={() => wake.current()}>
@@ -59,6 +59,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 12,
   },
+  pillPaused: { backgroundColor: 'rgba(60,60,64,0.9)' },
   pillText: { color: '#FFF', fontWeight: '700', fontSize: 12, letterSpacing: 1 },
   dim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.92)', alignItems: 'center', justifyContent: 'center' },
   dimText: { color: '#666', fontSize: 14 },

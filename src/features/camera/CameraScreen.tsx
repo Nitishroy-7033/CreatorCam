@@ -86,7 +86,8 @@ import { PickSheets } from './components/PickSheets';
 import { QuickSheet } from './components/QuickSheet';
 import { ShutterRow } from './components/ShutterRow';
 import { createZoomStore } from './components/zoomStore';
-import { reportCamera, setCameraHandler, type StreamCommand, useObs } from '../stream/streamControl';
+import { reportCamera, setCameraHandler, type StreamCommand, useObs, useOnAir } from '../stream/streamControl';
+import { StreamLock } from '../stream/StreamLock';
 import { StreamLive } from '../stream/StreamLive';
 import { CurvedCorners } from './components/CurvedTop';
 import type { PermissionItem, PermissionKey } from '../permissions/useAppPermissions';
@@ -951,7 +952,8 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   captureRef.current = capture;
 
   // Not while something lies over the camera: there the buttons change the volume as usual.
-  const catchKeys = settings.volumeButtons !== 'Normal Volume' && cameraAllowed && !onMorePage && !modesOpen && !vlogOpen && sheet === null;
+  const onAir = useOnAir();
+  const catchKeys = !onAir && settings.volumeButtons !== 'Normal Volume' && cameraAllowed && !onMorePage && !modesOpen && !vlogOpen && sheet === null;
   useVolumeKeys(catchKeys, (up, held) => {
     if (settings.volumeButtons === 'Shutter') {
       if (!held) handleShutter();
@@ -1049,6 +1051,17 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   }
 
   const closeVlog = useCallback(() => setVlogOpen(false), []);
+  /** Saves each vlog clip to the gallery as its own video. The clips stay in their folder. */
+  async function exportClips(uris: string[]) {
+    if (!canSave) {
+      showToast('warning', 'Gallery access needed', 'Allow gallery access in the settings, then export again.');
+      return;
+    }
+    let failed = 0;
+    for (const uri of uris) await save(uri, 'video', true).catch(() => failed++);
+    if (failed) showToast('error', `${failed} of ${uris.length} not saved`, 'Try exporting again.');
+    else showToast('success', 'Clips saved', `${uris.length} videos are in your gallery. They also stay in this folder.`);
+  }
 
   // Dual Video: tell the camera where each camera goes. It is sent again whenever the layout or the facing changes.
   useEffect(() => {
@@ -1232,6 +1245,10 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
 
   const obs = useObs();
   const streamWake = useRef(() => {});
+  // Going live ends a running recording: the phone is locked on the stream screen until Pause.
+  useEffect(() => {
+    if (onAir && isRecording) handleShutter();
+  }, [onAir]); // eslint-disable-line react-hooks/exhaustive-deps
   // Stream to Laptop / OBS: the laptop panel moves the same controls as the buttons here, and sees what they show.
   const [zoomNow, setZoomNow] = useState(1);
   useEffect(() => zoom.subscribe(() => setZoomNow(zoom.get())), [zoom]);
@@ -1776,11 +1793,11 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         onAllSettings={onOpenSettings}
       />
 
-      {vlogOpen && <VlogLibrary vlog={vlog} onClose={closeVlog} />}
+      {vlogOpen && <VlogLibrary vlog={vlog} onClose={closeVlog} onExport={exportClips} />}
       <ScriptSheet visible={scriptOpen} onClose={() => setScriptOpen(false)} />
       <ModeEditor visible={modesOpen} onClose={() => setModesOpen(false)} />
       <ToastHost top={Math.max(frame.top, insets.top + TOP_BAR_HEIGHT) + 10} />
-      <StreamLive obs={obs} wake={streamWake} keepOn={isRecording} />
+      {onAir ? <StreamLock obs={obs} /> : <StreamLive obs={obs} wake={streamWake} keepOn={isRecording} paused />}
     </View>
   );
 }

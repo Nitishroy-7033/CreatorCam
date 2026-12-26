@@ -259,6 +259,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
 
   private fun drawStream(boxed: Input?, done: Canvas?, simple: Boolean, front: Boolean) {
     val out = stream ?: return
+    if (StreamOut.paused) return
     val now = System.nanoTime()
     if (now < streamNext) return
     // Keeps the pace even when frames come a little early or late.

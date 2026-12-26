@@ -246,6 +246,7 @@ class CameraLooksModule : Module() {
     Function("obsQuality") { long: Int, short: Int, fps: Int -> StreamOut.quality(long, short, fps) }
     Function("obsReport") { json: String -> StreamOut.report(json) }
     Function("obsTurned") { degrees: Int -> StreamOut.turned(degrees) }
+    Function("obsPause") { on: Boolean -> StreamOut.pause(on) }
     Function("obsNewCode") { StreamOut.newCode(context) }
     Function("remoteMicStart") { name: String, stereo: Boolean, copy: Boolean -> RemoteMic.start(context, name, stereo, copy) }
     Function("remoteMicStop") { RemoteMic.stop() }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { obsQuality, obsReport, obsStart, obsState, type ObsState, obsStop, watchObs } from '../../../modules/camera-looks/index';
+import { obsPause, obsQuality, obsReport, obsStart, obsState, type ObsState, obsStop, watchObs } from '../../../modules/camera-looks/index';
 import { useCameraSettings } from '../settings/CameraSettings';
 import { phoneVideo } from '../settings/useMicrophones';
 
@@ -30,6 +30,8 @@ export type StreamCommand = {
   quality?: string;
   fps?: number;
   sound?: boolean;
+  /** Live (true) or paused (false). Live locks the phone on the stream screen. */
+  onAir?: boolean;
   /** The page asks for the state again. */
   hello?: boolean;
 };
@@ -54,6 +56,35 @@ let settingsPart: Record<string, unknown> = {};
 let cameraHandler: ((c: StreamCommand) => void) | null = null;
 let sendTimer: ReturnType<typeof setTimeout> | null = null;
 let streaming = false;
+
+// Live or paused. Each stream starts paused; the laptop (or the phone's stream screen) turns it live.
+let onAir = false;
+const onAirWatchers = new Set<(v: boolean) => void>();
+
+export function setOnAir(next: boolean) {
+  const v = next && streaming;
+  try {
+    obsPause(!v);
+  } catch {}
+  if (v === onAir) return;
+  onAir = v;
+  onAirWatchers.forEach((w) => w(v));
+  settingsPart = { ...settingsPart, onAir: v };
+  sendSoon();
+}
+
+/** True while the stream is live: the phone stays on the stream screen. */
+export function useOnAir() {
+  const [v, setV] = useState(onAir);
+  useEffect(() => {
+    setV(onAir);
+    onAirWatchers.add(setV);
+    return () => {
+      onAirWatchers.delete(setV);
+    };
+  }, []);
+  return v;
+}
 
 function sendSoon() {
   if (!streaming) return;
@@ -107,6 +138,10 @@ export function useStreamSync() {
   const obs = useObs();
   const on = obs.state !== 'off' && obs.state !== 'error';
   streaming = on;
+  // A stopped stream is never live; a new one starts paused.
+  useEffect(() => {
+    if (!on) setOnAir(false);
+  }, [on]);
 
   // Commands from the laptop.
   const latest = useRef(s);
@@ -127,6 +162,7 @@ export function useStreamSync() {
           if (c.fps === 30 || c.fps === 60) set('streamFps', c.fps);
           if (typeof c.sound === 'boolean') set('streamSound', c.sound);
           if (typeof c.mirror === 'boolean') set('mirrorFront', c.mirror);
+          if (typeof c.onAir === 'boolean') setOnAir(c.onAir);
           if (c.hello) sendSoon();
           cameraHandler?.(c);
         },
@@ -153,6 +189,7 @@ export function useStreamSync() {
       sound: s.streamSound,
       mirror: s.mirrorFront,
       fpsChoices: [30, ...(canSixty() ? [60] : [])],
+      onAir,
     };
     sendSoon();
   }, [s.streamQuality, s.streamFps, s.streamSound, s.mirrorFront, on]);

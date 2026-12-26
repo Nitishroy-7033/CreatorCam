@@ -2,16 +2,20 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronLeft,
   CircleDot,
   Folder,
   FolderInput,
   FolderPlus,
+  Download,
+  LayoutGrid,
+  List,
   Pencil,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, BackHandler, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -33,23 +37,43 @@ export const clock = (seconds: number) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
 const total = (f: VlogFolder) => f.clips.reduce((sum, c) => sum + c.end - c.start, 0);
+const when = (ms: number) => new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const countText = (n: number) => (n === 1 ? '1 clip' : `${n} clips`);
 
-/** On the camera in Vlog mode: the folder new clips go to, with a dot that counts its clips. Tap to see all clips. */
+/** On the camera in Vlog mode: every folder as a chip with its clip count. Tap one to record into it; tap the chosen one again (or the grid button) to see all folders. */
 export function FolderChip({ vlog, bottom, onPress }: { vlog: Vlog; bottom: number; onPress: () => void }) {
-  const { activeFolder } = vlog;
-  const n = activeFolder.clips.length;
   return (
     <View style={[styles.chipRow, { bottom }]} pointerEvents="box-none">
-      <Pressable onPress={onPress} hitSlop={8} style={styles.chip} accessibilityRole="button" accessibilityLabel={`Vlog folder ${activeFolder.name}, ${countText(n)}. Open clips`}>
-        <AnimatedIcon icon={Folder} size={15} color="#FFF" motion="nod" />
-        <Text style={styles.chipText} numberOfLines={1}>
-          {activeFolder.name}
-        </Text>
-        <View style={[styles.dot, n === 0 && styles.dotEmpty]}>
-          <Text style={styles.dotText}>{n > 999 ? '999+' : n}</Text>
-        </View>
-      </Pressable>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipList}>
+        {vlog.folders.map((f) => {
+          const on = f.id === vlog.activeFolder.id;
+          const n = f.clips.length;
+          return (
+            <Pressable
+              key={f.id}
+              onPress={() => {
+                tick();
+                if (on) onPress();
+                else vlog.setActive(f.id);
+              }}
+              hitSlop={6}
+              style={[styles.chip, on && styles.chipOn]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={`${f.name}, ${countText(n)}${on ? '. Recording here. Tap to open folders' : '. Tap to record here'}`}
+            >
+              <AnimatedIcon icon={Folder} size={14} color={on ? '#000' : '#FFF'} motion="nod" />
+              <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={1}>
+                {f.name}
+              </Text>
+              <View style={[styles.dot, on ? styles.dotOn : n === 0 && styles.dotEmpty]}>
+                <Text style={[styles.dotText, on && styles.dotTextOn]}>{n > 999 ? '999+' : n}</Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <RoundIcon label="Open all vlog folders" icon={LayoutGrid} motion="pop" onPress={onPress} size={32} />
     </View>
   );
 }
@@ -107,37 +131,40 @@ function MoveSheet({ folders, from, onPick, onNew, onCancel }: { folders: VlogFo
   );
 }
 
-/** All vlog folders and their clips over the whole screen: switch, make, rename and delete folders; play, pick, move, reorder and delete clips. */
-export function VlogLibrary({ vlog, onClose }: { vlog: Vlog; onClose: () => void }) {
+/** Vlog folders over the whole screen. First the folders; open one to play, pick, move, reorder and delete its clips. */
+export function VlogLibrary({ vlog, onClose, onExport }: { vlog: Vlog; onClose: () => void; /** Saves these clips to the gallery, one by one. */ onExport: (uris: string[]) => Promise<void> }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const [viewId, setViewId] = useState(vlog.activeFolder.id);
+  const [viewId, setViewId] = useState<string | null>(null); // null: the folders page
   const [picked, setPicked] = useState<string[]>([]);
   const [playing, setPlaying] = useState<number | null>(null);
   const [naming, setNaming] = useState<{ id: string | null; start: string; thenMove?: boolean } | null>(null);
   const [moving, setMoving] = useState(false);
+  const [asList, setAsList] = useState(false); // clips as rows with details, or as cards
+  const [saving, setSaving] = useState(false);
 
-  const folder = vlog.folders.find((f) => f.id === viewId) ?? vlog.activeFolder;
-  const clips = folder.clips;
+  const open = vlog.folders.find((f) => f.id === viewId) ?? null;
+  const clips = open?.clips ?? [];
   const selecting = picked.length > 0;
   const size = (width - GAP * (COLUMNS + 1)) / COLUMNS;
-  const length = useMemo(() => clock(total(folder)), [folder]);
+  const card = (width - GAP * 3) / 2;
 
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       if (playing !== null) return false; // the player closes itself
       if (selecting) setPicked([]);
+      else if (open) setViewId(null);
       else onClose();
       return true;
     });
     return () => back.remove();
-  }, [onClose, selecting, playing]);
+  }, [onClose, selecting, playing, open]);
   // Clips that left this folder (deleted or moved) can no longer be picked.
   useEffect(() => {
     setPicked((p) => p.filter((uri) => clips.some((c) => c.uri === uri)));
   }, [clips]);
 
-  const show = (id: string) => {
+  const show = (id: string | null) => {
     setViewId(id);
     setPicked([]);
   };
@@ -147,48 +174,60 @@ export function VlogLibrary({ vlog, onClose }: { vlog: Vlog; onClose: () => void
   };
   const one = picked.length === 1 ? clips.findIndex((c) => c.uri === picked[0]) : -1;
 
-  const deleteFolder = () =>
-    Alert.alert(`Delete "${folder.name}"?`, `This deletes the folder and its ${countText(clips.length)} for good. Videos already in your gallery stay.`, [
+  const deleteFolder = (folder: VlogFolder) =>
+    Alert.alert(`Delete "${folder.name}"?`, `This deletes the folder and its ${countText(folder.clips.length)} for good. Videos already in your gallery stay.`, [
       { text: 'Keep', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: () => {
           vlog.deleteFolder(folder.id);
-          const left = vlog.folders.filter((f) => f.id !== folder.id);
-          show(left.length ? left[left.length - 1].id : vlog.activeFolder.id);
+          show(null);
         },
       },
     ]);
   const deletePicked = () =>
+    open &&
     Alert.alert(`Delete ${countText(picked.length)}?`, 'You can undo this for a few seconds.', [
       { text: 'Keep', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => vlog.remove(folder.id, picked) },
+      { text: 'Delete', style: 'destructive', onPress: () => vlog.remove(open.id, picked) },
     ]);
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.root, { paddingTop: insets.top + 8 }]}>
-      {/* Top: close, or the picked count with its actions */}
+      {/* Top: back or close, or the picked count with its actions */}
       <View style={styles.top}>
-        {selecting ? (
+        {selecting && open ? (
           <>
             <RoundIcon label="Stop picking" icon={X} motion="spin" onPress={() => setPicked([])} size={38} />
             <Text style={styles.title}>{`${picked.length} picked`}</Text>
             <View style={styles.actions}>
               {one >= 0 && (
                 <>
-                  <RoundIcon label="Move earlier" icon={ArrowLeft} motion="nod" onPress={() => vlog.move(folder.id, one, one - 1)} size={38} />
-                  <RoundIcon label="Move later" icon={ArrowRight} motion="nod" onPress={() => vlog.move(folder.id, one, one + 1)} size={38} />
+                  <RoundIcon label="Move earlier" icon={ArrowLeft} motion="nod" onPress={() => vlog.move(open.id, one, one - 1)} size={38} />
+                  <RoundIcon label="Move later" icon={ArrowRight} motion="nod" onPress={() => vlog.move(open.id, one, one + 1)} size={38} />
                 </>
               )}
               <RoundIcon label="Move to folder" icon={FolderInput} motion="nod" onPress={() => setMoving(true)} size={38} />
               <RoundIcon label="Delete picked clips" icon={Trash2} motion="wiggle" onPress={deletePicked} size={38} />
             </View>
           </>
+        ) : open ? (
+          <>
+            <RoundIcon label="Back to folders" icon={ChevronLeft} motion="nod" onPress={() => show(null)} size={38} />
+            <Text style={styles.title} numberOfLines={1}>
+              {open.name}
+            </Text>
+            <View style={styles.actions}>
+              <RoundIcon label={asList ? 'Show as cards' : 'Show as list'} icon={asList ? LayoutGrid : List} motion="pop" onPress={() => setAsList((v) => !v)} size={38} />
+              <RoundIcon label="Rename folder" icon={Pencil} motion="wiggle" onPress={() => setNaming({ id: open.id, start: open.name })} size={38} />
+              <RoundIcon label="Delete folder" icon={Trash2} motion="wiggle" onPress={() => deleteFolder(open)} size={38} />
+            </View>
+          </>
         ) : (
           <>
             <RoundIcon label="Close" icon={X} motion="spin" onPress={onClose} size={38} />
-            <Text style={styles.title}>Vlog clips</Text>
+            <Text style={styles.title}>Vlog folders</Text>
             <View style={styles.actions}>
               <RoundIcon label="New folder" icon={FolderPlus} motion="pop" onPress={() => setNaming({ id: null, start: '' })} size={38} />
             </View>
@@ -196,86 +235,133 @@ export function VlogLibrary({ vlog, onClose }: { vlog: Vlog; onClose: () => void
         )}
       </View>
 
-      {/* Folders */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs} style={styles.tabsBox}>
-        {vlog.folders.map((f) => {
-          const on = f.id === folder.id;
-          const recording = f.id === vlog.activeFolder.id;
-          return (
-            <Pressable key={f.id} onPress={() => show(f.id)} style={[styles.tab, on && styles.tabOn]} accessibilityRole="button" accessibilityState={{ selected: on }}>
-              {recording && <AnimatedIcon icon={CircleDot} size={12} color="#FF3B30" motion="pop" />}
-              <Text style={[styles.tabText, on && styles.tabTextOn]} numberOfLines={1}>
-                {f.name}
-              </Text>
-              <Text style={[styles.tabCount, on && styles.tabTextOn]}>{f.clips.length}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
-      {/* The shown folder */}
-      <View style={styles.head}>
-        <View style={styles.headText}>
-          <Text style={styles.name} numberOfLines={1}>
-            {folder.name}
-          </Text>
-          <Text style={styles.sub}>{`${countText(clips.length)} · ${length}`}</Text>
-        </View>
-        {folder.id === vlog.activeFolder.id ? (
-          <View style={styles.recordHere}>
-            <AnimatedIcon icon={Check} size={14} color={ACCENT} motion="pop" />
-            <Text style={styles.recordHereText}>Recording here</Text>
+      {!open ? (
+        /* The folders */
+        <FlatList
+          key="folders"
+          data={vlog.folders}
+          keyExtractor={(f) => f.id}
+          numColumns={2}
+          contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + 24 }]}
+          columnWrapperStyle={styles.gridRow}
+          renderItem={({ item }) => {
+            const recording = item.id === vlog.activeFolder.id;
+            const cover = item.clips[item.clips.length - 1]?.picture;
+            return (
+              <Pressable onPress={() => show(item.id)} style={[styles.folder, { width: card }]} accessibilityRole="button" accessibilityLabel={`${item.name}, ${countText(item.clips.length)}`}>
+                <View style={[styles.cover, { height: card * 0.75 }]}>
+                  {cover ? <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} /> : <AnimatedIcon icon={Folder} size={36} color="#555" motion="nod" />}
+                  {recording && (
+                    <View style={styles.recBadge}>
+                      <AnimatedIcon icon={CircleDot} size={11} color="#FF3B30" motion="pop" />
+                      <Text style={styles.recBadgeText}>Recording</Text>
+                    </View>
+                  )}
+                </View>
+                <Text style={styles.folderName} numberOfLines={1}>
+                  {item.name}
+                </Text>
+                <Text style={styles.sub}>{`${countText(item.clips.length)} · ${clock(total(item))}`}</Text>
+              </Pressable>
+            );
+          }}
+        />
+      ) : (
+        /* The open folder's clips. A FlatList draws only what is on screen, so hundreds of clips stay smooth. */
+        <>
+          <View style={styles.head}>
+            <Text style={[styles.sub, styles.headText]}>{`${countText(clips.length)} · ${clock(total(open))}`}</Text>
+            {clips.length > 0 && (
+              <Pressable
+                onPress={async () => {
+                  if (saving) return;
+                  setSaving(true);
+                  try {
+                    await onExport(clips.map((c) => c.uri));
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                style={[styles.recordHere, styles.recordHereBtn, saving && styles.disabled]}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Save all clips to the gallery"
+              >
+                <AnimatedIcon icon={Download} size={14} color="#FFF" motion="nod" />
+                <Text style={styles.recordHereBtnText}>{saving ? 'Saving…' : 'Export all'}</Text>
+              </Pressable>
+            )}
+            {open.id === vlog.activeFolder.id ? (
+              <View style={styles.recordHere}>
+                <AnimatedIcon icon={Check} size={14} color={ACCENT} motion="pop" />
+                <Text style={styles.recordHereText}>Recording here</Text>
+              </View>
+            ) : (
+              <Pressable onPress={() => vlog.setActive(open.id)} style={[styles.recordHere, styles.recordHereBtn]} hitSlop={6} accessibilityRole="button">
+                <AnimatedIcon icon={CircleDot} size={14} color="#FFF" motion="pop" />
+                <Text style={styles.recordHereBtnText}>Record here</Text>
+              </Pressable>
+            )}
           </View>
-        ) : (
-          <Pressable onPress={() => vlog.setActive(folder.id)} style={[styles.recordHere, styles.recordHereBtn]} hitSlop={6} accessibilityRole="button">
-            <AnimatedIcon icon={CircleDot} size={14} color="#FFF" motion="pop" />
-            <Text style={styles.recordHereBtnText}>Record here</Text>
-          </Pressable>
-        )}
-        <RoundIcon label="Rename folder" icon={Pencil} motion="wiggle" onPress={() => setNaming({ id: folder.id, start: folder.name })} size={34} />
-        <RoundIcon label="Delete folder" icon={Trash2} motion="wiggle" onPress={deleteFolder} size={34} />
-      </View>
-
-      {vlog.removed && (
-        <Pressable onPress={vlog.undo} hitSlop={10} style={styles.undo} accessibilityRole="button">
-          <AnimatedIcon icon={Undo2} size={14} color={ACCENT} motion="wiggle" />
-          <Text style={styles.undoText}>{`Undo delete (${vlog.removed.clips.length})`}</Text>
-        </Pressable>
-      )}
-
-      {/* Clips. A FlatList draws only what is on screen, so hundreds of clips stay smooth. */}
-      <FlatList
-        data={clips}
-        keyExtractor={(c) => c.uri}
-        numColumns={COLUMNS}
-        contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + 24 }]}
-        columnWrapperStyle={styles.gridRow}
-        initialNumToRender={18}
-        windowSize={7}
-        removeClippedSubviews
-        ListEmptyComponent={<Text style={styles.empty}>{folder.id === vlog.activeFolder.id ? 'No clips yet. Record in Vlog mode and they land here.' : 'No clips in this folder.'}</Text>}
-        renderItem={({ item, index }) => {
-          const on = picked.includes(item.uri);
-          return (
-            <Pressable
-              onPress={() => (selecting ? toggle(item.uri) : setPlaying(index))}
-              onLongPress={() => toggle(item.uri)}
-              delayLongPress={280}
-              style={[styles.clip, { width: size, height: size * 1.4 }, on && styles.clipOn]}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              accessibilityLabel={`Clip ${index + 1}, ${clock(item.end - item.start)}`}
-            >
-              <Image source={{ uri: item.picture }} style={StyleSheet.absoluteFill} />
-              <Text style={styles.number}>{index + 1}</Text>
-              <Text style={styles.length}>{clock(item.end - item.start)}</Text>
-              {selecting && (
-                <View style={[styles.check, on && styles.checkOn]}>{on && <AnimatedIcon icon={Check} size={14} color="#000" motion="pop" />}</View>
-              )}
+          {vlog.removed && (
+            <Pressable onPress={vlog.undo} hitSlop={10} style={styles.undo} accessibilityRole="button">
+              <AnimatedIcon icon={Undo2} size={14} color={ACCENT} motion="wiggle" />
+              <Text style={styles.undoText}>{`Undo delete (${vlog.removed.clips.length})`}</Text>
             </Pressable>
-          );
-        }}
-      />
+          )}
+          <FlatList
+            key={asList ? 'list' : 'cards'}
+            data={clips}
+            keyExtractor={(c) => c.uri}
+            numColumns={asList ? 1 : COLUMNS}
+            contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + 24 }]}
+            columnWrapperStyle={asList ? undefined : styles.gridRow}
+            initialNumToRender={18}
+            windowSize={7}
+            removeClippedSubviews
+            ListEmptyComponent={<Text style={styles.empty}>{open.id === vlog.activeFolder.id ? 'No clips yet. Record in Vlog mode and they land here.' : 'No clips in this folder.'}</Text>}
+            renderItem={({ item, index }) => {
+              const on = picked.includes(item.uri);
+              if (asList)
+                return (
+                  <Pressable
+                    onPress={() => (selecting ? toggle(item.uri) : setPlaying(index))}
+                    onLongPress={() => toggle(item.uri)}
+                    delayLongPress={280}
+                    style={[styles.row, on && styles.rowOn]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                  >
+                    <Image source={{ uri: item.picture }} style={styles.rowPicture} />
+                    <View style={styles.rowText}>
+                      <Text style={styles.rowTitle}>{`Clip ${index + 1}`}</Text>
+                      <Text style={styles.sub}>{item.taken ? when(item.taken) : 'Date not known'}</Text>
+                      <Text style={styles.sub}>{`${item.front ? 'Front' : 'Back'} camera · ${item.look || 'Original'}`}</Text>
+                    </View>
+                    <Text style={styles.rowLength}>{clock(item.end - item.start)}</Text>
+                    {selecting && <View style={[styles.check, styles.rowCheck, on && styles.checkOn]}>{on && <AnimatedIcon icon={Check} size={14} color="#000" motion="pop" />}</View>}
+                  </Pressable>
+                );
+              return (
+                <Pressable
+                  onPress={() => (selecting ? toggle(item.uri) : setPlaying(index))}
+                  onLongPress={() => toggle(item.uri)}
+                  delayLongPress={280}
+                  style={[styles.clip, { width: size, height: size * 1.4 }, on && styles.clipOn]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={`Clip ${index + 1}, ${clock(item.end - item.start)}`}
+                >
+                  <Image source={{ uri: item.picture }} style={StyleSheet.absoluteFill} />
+                  <Text style={styles.number}>{index + 1}</Text>
+                  <Text style={styles.length}>{clock(item.end - item.start)}</Text>
+                  {selecting && <View style={[styles.check, on && styles.checkOn]}>{on && <AnimatedIcon icon={Check} size={14} color="#000" motion="pop" />}</View>}
+                </Pressable>
+              );
+            }}
+          />
+        </>
+      )}
 
       {naming && (
         <NameDialog
@@ -287,16 +373,15 @@ export function VlogLibrary({ vlog, onClose }: { vlog: Vlog; onClose: () => void
             else {
               const id = vlog.createFolder(name);
               if (naming.thenMove) vlog.moveTo(picked, id);
-              else show(id);
             }
             setNaming(null);
           }}
         />
       )}
-      {moving && (
+      {moving && open && (
         <MoveSheet
           folders={vlog.folders}
-          from={folder.id}
+          from={open.id}
           onCancel={() => setMoving(false)}
           onPick={(id) => {
             vlog.moveTo(picked, id);
@@ -308,33 +393,30 @@ export function VlogLibrary({ vlog, onClose }: { vlog: Vlog; onClose: () => void
           }}
         />
       )}
-      {playing !== null && <VlogPlayer vlog={vlog} folderId={folder.id} start={playing} onClose={() => setPlaying(null)} />}
+      {playing !== null && open && <VlogPlayer vlog={vlog} folderId={open.id} start={playing} onClose={() => setPlaying(null)} />}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  chipRow: { position: 'absolute', left: 14, right: 14, flexDirection: 'row' },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, maxWidth: 220, paddingLeft: 10, paddingRight: 5, borderRadius: 16, backgroundColor: BUTTON_BG },
+  chipRow: { position: 'absolute', left: 0, right: 14, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chipList: { paddingLeft: 14, gap: 8 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, maxWidth: 180, paddingLeft: 10, paddingRight: 5, borderRadius: 16, backgroundColor: BUTTON_BG },
+  chipOn: { backgroundColor: ACCENT },
   chipText: { color: '#FFF', fontSize: 13, fontWeight: '600', flexShrink: 1, ...textShadow },
+  chipTextOn: { color: '#000', textShadowRadius: 0 },
   dot: { minWidth: 22, height: 22, paddingHorizontal: 6, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: ACCENT },
+  dotOn: { backgroundColor: '#000' },
   dotEmpty: { backgroundColor: 'rgba(255,255,255,0.25)' },
   dotText: { color: '#000', fontSize: 11, fontWeight: '800' },
+  dotTextOn: { color: ACCENT },
 
   root: { backgroundColor: '#0B0B0C', zIndex: 50 },
   top: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, height: 48 },
   title: { flex: 1, color: '#FFF', fontSize: 17, fontWeight: '700' },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  tabsBox: { flexGrow: 0 },
-  tabs: { paddingHorizontal: 12, paddingVertical: 8, gap: 8 },
-  tab: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, maxWidth: 180, paddingHorizontal: 12, borderRadius: 17, backgroundColor: '#1E1E20' },
-  tabOn: { backgroundColor: ACCENT },
-  tabText: { color: '#DDD', fontSize: 13, fontWeight: '600', flexShrink: 1 },
-  tabTextOn: { color: '#000' },
-  tabCount: { color: '#999', fontSize: 12, fontWeight: '700' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 8 },
   headText: { flex: 1 },
-  name: { color: '#FFF', fontSize: 20, fontWeight: '700' },
   sub: { color: '#999', fontSize: 13, marginTop: 2 },
   recordHere: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 30, paddingHorizontal: 10, borderRadius: 15 },
   recordHereText: { color: ACCENT, fontSize: 12, fontWeight: '700' },
@@ -344,12 +426,24 @@ const styles = StyleSheet.create({
   undoText: { color: ACCENT, fontSize: 12, fontWeight: '600' },
   grid: { padding: GAP, gap: GAP },
   gridRow: { gap: GAP },
+  folder: { gap: 3, marginBottom: 8 },
+  cover: { borderRadius: 12, overflow: 'hidden', backgroundColor: '#1E1E20', alignItems: 'center', justifyContent: 'center' },
+  folderName: { color: '#FFF', fontSize: 15, fontWeight: '700', marginTop: 4 },
+  recBadge: { position: 'absolute', top: 6, left: 6, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, height: 20, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.65)' },
+  recBadgeText: { color: '#FFF', fontSize: 10, fontWeight: '700' },
   clip: { borderRadius: 8, overflow: 'hidden', backgroundColor: '#1E1E20', justifyContent: 'space-between' },
   clipOn: { borderWidth: 3, borderColor: ACCENT },
   number: { color: '#FFF', fontSize: 11, fontWeight: '700', padding: 5, ...textShadow },
   length: { color: '#FFF', fontSize: 12, fontWeight: '700', textAlign: 'right', padding: 5, ...textShadow },
   check: { position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: '#FFF', alignItems: 'center', justifyContent: 'center' },
   checkOn: { backgroundColor: ACCENT, borderColor: ACCENT },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, borderRadius: 10, backgroundColor: '#161618' },
+  rowOn: { borderWidth: 2, borderColor: ACCENT },
+  rowPicture: { width: 54, height: 72, borderRadius: 6, backgroundColor: '#1E1E20' },
+  rowText: { flex: 1, gap: 1 },
+  rowTitle: { color: '#FFF', fontSize: 15, fontWeight: '700' },
+  rowLength: { color: '#FFF', fontSize: 14, fontWeight: '700' },
+  rowCheck: { position: 'relative', top: 0, right: 0 },
   empty: { color: '#888', fontSize: 14, textAlign: 'center', marginTop: 60, paddingHorizontal: 30 },
 
   dim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: 30 },

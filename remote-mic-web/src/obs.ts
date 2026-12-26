@@ -33,7 +33,7 @@ type Camera = {
   wbChoices: string[];
   focusLocked: boolean;
 };
-type State = { quality: string; fps: number; sound: boolean; mirror: boolean; fpsChoices: number[]; camera: Camera | null };
+type State = { onAir?: boolean; quality: string; fps: number; sound: boolean; mirror: boolean; fpsChoices: number[]; camera: Camera | null };
 type Tab = 'look' | 'beauty' | 'camera' | 'stream';
 
 let pc: RTCPeerConnection | null = null;
@@ -73,6 +73,7 @@ const ICONS: Record<string, string> = {
   eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
   nose: '<path d="M6 3h12l4 6-10 13L2 9Z"/>',
   wifi: '<path d="M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M2 8.82a15 15 0 0 1 20 0M12 20h.01"/>',
+  pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
   keyboard: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>',
 };
 const BEAUTY_ICON: Record<string, string> = { smooth: 'wand', tone: 'drop', brighten: 'sun', slim: 'face', vFace: 'shrink', chin: 'chin', eyes: 'eye', nose: 'nose' };
@@ -216,6 +217,7 @@ async function connect() {
           const data = JSON.parse(String(m.data));
           if (data.state) {
             state = data.state;
+            airNote();
             if (!dragging) draw();
           }
         } catch {}
@@ -238,7 +240,7 @@ async function connect() {
       const st = peer.connectionState;
       if (st === 'connected') {
         connected = true;
-        say('');
+        airNote();
         draw();
       } else if (st === 'disconnected') {
         say('Camera out of reach…');
@@ -483,9 +485,32 @@ function streamTab(s: State) {
       : []),
     group(
       el('span', {}, 'Keyboard'),
-      el('div', { cls: 'keymap' }, el('span', {}, el('kbd', {}, 'H')), el('span', {}, 'Show or hide panel'), el('span', {}, el('kbd', {}, 'F')), el('span', {}, 'Full screen'), el('span', {}, el('kbd', {}, '←'), el('kbd', {}, '→')), el('span', {}, 'Previous / next look'), el('span', {}, el('kbd', {}, 'C')), el('span', {}, 'Flip camera'), el('span', {}, el('kbd', {}, '1'), '–', el('kbd', {}, '4')), el('span', {}, 'Switch tab')),
+      el('div', { cls: 'keymap' }, el('span', {}, el('kbd', {}, 'Space')), el('span', {}, 'Go live / pause'), el('span', {}, el('kbd', {}, 'H')), el('span', {}, 'Show or hide panel'), el('span', {}, el('kbd', {}, 'F')), el('span', {}, 'Full screen'), el('span', {}, el('kbd', {}, '←'), el('kbd', {}, '→')), el('span', {}, 'Previous / next look'), el('span', {}, el('kbd', {}, 'C')), el('span', {}, 'Flip camera'), el('span', {}, el('kbd', {}, '1'), '–', el('kbd', {}, '4')), el('span', {}, 'Switch tab')),
     ),
   ];
+}
+
+// ---------- live / pause ----------
+
+/** Paused streams say so over the picture, so nobody thinks the camera froze. */
+function airNote() {
+  if (!connected) return;
+  say(state && !state.onAir ? 'Paused · press Go Live (Space)' : '');
+}
+
+function setAir(on: boolean) {
+  command({ onAir: on });
+  toast(on ? 'Live · the phone is locked' : 'Paused · the phone is free');
+}
+
+function airButton() {
+  const on = !!state?.onAir;
+  return el(
+    'button',
+    { cls: `air${on ? ' on' : ''}`, disabled: !connected || !state, title: on ? 'Pause (Space)' : 'Go live (Space)', onclick: () => setAir(!on) },
+    icon(on ? 'pause' : 'radio', 16),
+    on ? 'Pause' : 'Go Live',
+  );
 }
 
 // ---------- panel ----------
@@ -527,10 +552,11 @@ function draw() {
       'div',
       { cls: 'title' },
       el('h1', {}, 'Camera'),
-      el('span', { cls: `pill${connected ? ' live' : ''}` }, connected ? 'LIVE' : 'OFFLINE'),
+      el('span', { cls: `pill${connected && state?.onAir ? ' live' : ''}` }, !connected ? 'OFFLINE' : state?.onAir ? 'LIVE' : 'PAUSED'),
       el('button', { cls: 'icon-btn', ariaLabel: 'Full screen', title: 'Full screen (F)', onclick: fullScreen }, icon('expand', 17)),
       el('button', { cls: 'icon-btn', ariaLabel: 'Close controls', title: 'Close (H)', onclick: () => openPanel(false) }, icon('x', 18)),
     ),
+    airButton(),
     statsBox,
     el('div', { cls: 'tabs', role: 'tablist' }, ...TABS.map((t) => el('button', { cls: `tab${t.key === tab ? ' on' : ''}`, role: 'tab', ariaSelected: t.key === tab, onclick: () => setTab(t.key) }, icon(t.ico, 18), t.label))),
   );
@@ -582,6 +608,7 @@ document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'h') openPanel(panel.hidden);
   else if (k === 'f') fullScreen();
+  else if (e.key === ' ' && connected && state) setAir(!state.onAir);
   else if (e.key === 'ArrowRight') stepLook(1);
   else if (e.key === 'ArrowLeft') stepLook(-1);
   else if (k === 'c' && state?.camera) command({ facing: state.camera.facing === 'back' ? 'front' : 'back' });

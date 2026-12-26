@@ -63,6 +63,13 @@ object StreamOut {
     private set
   @Volatile var pair = ""
     private set
+  /** Paused: no new pictures go out, so the laptop keeps the last one. Each stream starts paused. */
+  @Volatile var paused = true
+    private set
+
+  fun pause(on: Boolean) {
+    paused = on
+  }
   val viewers get() = peers.count { it.live }
   val link get() = if (pair.isEmpty()) "" else "${RemoteMic.SITE}/obs/$pair"
   /** The pairing id as people type it: K7QM-4XPA. */
@@ -112,6 +119,7 @@ object StreamOut {
       this.sound = sound
       load(app)
       idleSince = System.currentTimeMillis()
+      paused = true
       set("starting")
       try {
         prepare(app)
@@ -182,7 +190,10 @@ object StreamOut {
 
   /** The phone was turned; the picture on the laptop turns with it. */
   fun turned(degrees: Int) {
-    held = ((degrees % 360) + 360) % 360
+    val next = ((degrees % 360) + 360) % 360
+    if (next == held && phoneHeld == next) return
+    Log.i(TAG, "turned $next")
+    held = next
     phoneHeld = held
     VideoEngine.latest?.streamHeld = held
   }
