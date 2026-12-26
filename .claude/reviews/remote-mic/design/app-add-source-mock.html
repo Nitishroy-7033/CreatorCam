@@ -1,0 +1,96 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Remote mic: app mock</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#2a2a2d;color:#fff;font:15px system-ui,sans-serif;display:flex;justify-content:center;padding:20px}
+.phone{width:390px;height:820px;background:#000;border-radius:36px;overflow:hidden;position:relative;display:flex;flex-direction:column}
+header{display:flex;gap:18px;align-items:center;padding:26px 18px 12px;font-size:22px;font-weight:600}
+button{font:inherit;color:inherit;background:none;border:0;text-align:left;cursor:pointer}
+p.d{color:#ffffffa0;margin:0 18px 14px;font-size:14px;line-height:1.4}
+h2{color:#FF9500;font-size:12px;letter-spacing:1px;margin:18px 22px 8px}
+.card{background:#1C1C1E;border-radius:18px;margin:0 16px;overflow:hidden}
+.row{display:flex;width:100%;align-items:center;gap:12px;min-height:58px;padding:8px 16px;border-bottom:1px solid #ffffff1a}.row:last-child{border:0}
+.ic{width:36px;height:36px;border-radius:50%;background:#2C2C2E;display:grid;place-items:center;flex:none;font-size:17px}
+.sel .ic{background:#FF9500;color:#000}
+.t{flex:1}.h{display:block;color:#ffffff90;font-size:12px;margin-top:2px}.v{color:#FF9500}
+.add .ic{background:none;border:1.5px dashed #FF9500;color:#FF9500}.add .t{color:#FF9500;font-weight:600}
+.live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#34C759;margin-right:6px;animation:p 1.4s infinite}
+@keyframes p{50%{opacity:.3}}
+.sheet{position:absolute;inset:0;background:#000000b0;display:flex;align-items:flex-end}.sheet[hidden]{display:none}
+.panel{background:#1C1C1E;width:100%;border-radius:28px 28px 0 0;padding:10px 20px 26px;animation:up .25s ease-out;max-height:92%;overflow:auto}
+@keyframes up{from{transform:translateY(100%)}}
+.grab{width:40px;height:5px;border-radius:3px;background:#48484A;margin:0 auto 14px}
+.panel h3{margin:0 0 4px;font-size:20px}.panel .sub{color:#ffffffa0;font-size:14px;margin:0 0 16px}
+.ways{display:flex;gap:10px;margin-bottom:16px}
+.way{flex:1;background:#2C2C2E;border-radius:16px;padding:14px 12px;text-align:center;border:2px solid transparent}
+.way.on{border-color:#FF9500}.way b{display:block;font-size:22px;margin-bottom:4px}.way small{color:#ffffffa0;font-size:12px}
+.way.soon{opacity:.45;pointer-events:none}
+.qr{background:#fff;border-radius:18px;padding:14px;width:200px;margin:0 auto 12px;position:relative}
+.qr svg{display:block;width:100%}
+.link{display:flex;align-items:center;gap:8px;background:#2C2C2E;border-radius:12px;padding:10px 12px;font-size:13px;color:#ffffffc0;margin-bottom:14px}
+.link span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.link button{color:#FF9500;font-weight:600}
+.steps{margin:0 0 16px;padding:0;list-style:none;counter-reset:s}
+.steps li{counter-increment:s;display:flex;gap:10px;color:#ffffffc0;font-size:14px;margin-bottom:8px}
+.steps li:before{content:counter(s);width:22px;height:22px;border-radius:50%;background:#FF9500;color:#000;font-size:12px;font-weight:700;display:grid;place-items:center;flex:none}
+.status{display:flex;align-items:center;gap:10px;background:#2C2C2E;border-radius:14px;padding:12px 14px;margin-bottom:14px;font-size:14px}
+.spin{width:18px;height:18px;border-radius:50%;border:2px solid #ffffff30;border-top-color:#FF9500;animation:r 1s linear infinite}@keyframes r{to{transform:rotate(1turn)}}
+.ok{background:#34C75922;color:#34C759}
+.meter{display:flex;gap:3px;height:28px;align-items:flex-end;margin:4px 0 14px}
+.meter i{flex:1;background:#34C759;border-radius:2px;transition:height .1s}
+.seg{display:flex;background:#2C2C2E;border-radius:12px;padding:3px;margin-bottom:14px}.seg button{flex:1;text-align:center;padding:8px;border-radius:10px;color:#ffffffa0;font-size:14px}
+.seg .on{background:#FF9500;color:#000;font-weight:600}
+.lbl{font-size:12px;color:#ffffff90;margin:0 0 6px 2px}
+.primary{display:block;width:100%;text-align:center;background:#FF9500;color:#000;font-weight:700;border-radius:14px;padding:14px}
+.ghost{display:block;width:100%;text-align:center;color:#ffffffa0;padding:12px;margin-top:4px}
+.note{position:absolute;top:8px;left:50%;transform:translateX(-50%);background:#FF9500;color:#000;font-size:11px;padding:3px 10px;border-radius:10px;font-weight:600}
+</style></head><body>
+<div class="phone">
+  <span class="note">MOCK · example data</span>
+  <header><button onclick="">←</button> Microphone</header>
+  <p class="d">Which microphone records the sound. The list changes when you plug one in or remove it.</p>
+  <h2>ON THIS PHONE</h2>
+  <div class="card" id="mics"></div>
+  <h2>OTHER PHONES</h2>
+  <div class="card" id="remote"></div>
+  <p class="d" style="margin-top:10px">Use any phone (iPhone or Android) as a wireless microphone. It connects through the same Wi‑Fi. Nothing to install on it.</p>
+
+  <div class="sheet" id="sheet" hidden onclick="if(event.target===this)closeSheet()">
+    <div class="panel" id="panel"></div>
+  </div>
+</div>
+<script>
+const mics=[["✦","Automatic","The phone decides"],["🎙","Phone microphone","Built in"],["🔌","USB microphone","Example: Rode Wireless GO"]];
+let chosen="Automatic",remotes=[],step="pick",channels="Mono",copy=true,timer;
+const $=s=>document.getElementById(s);
+function row(ic,t,h,cls,on){const b=document.createElement("button");b.className="row "+(cls||"");b.innerHTML=`<span class="ic">${ic}</span><span class="t">${t}<span class="h">${h}</span></span><span class="v">${chosen===t?"✓":""}</span>`;b.onclick=on;return b}
+function draw(){
+  $("mics").replaceChildren(...mics.map(([i,t,h])=>row(i,t,h,chosen===t?"sel":"",()=>{chosen=t;draw()})));
+  const r=remotes.map(x=>row("📱",x,`<span class="live"></span>Connected · ${channels} · Wi‑Fi strong`,chosen===x?"sel":"",()=>{chosen=x;draw()}));
+  r.push(row("+","Add new source","Use another phone as a microphone","add",openSheet));
+  $("remote").replaceChildren(...r);
+}
+const QR=(()=>{let s='<svg viewBox="0 0 29 29" shape-rendering="crispEdges">';let seed=7;const rnd=()=>(seed=(seed*9301+49297)%233280)/233280;
+ const fin=(x,y)=>`<rect x="${x}" y="${y}" width="7" height="7"/><rect x="${x+1}" y="${y+1}" width="5" height="5" fill="#fff"/><rect x="${x+2}" y="${y+2}" width="3" height="3"/>`;
+ for(let y=0;y<29;y++)for(let x=0;x<29;x++){if((x<8&&y<8)||(x>20&&y<8)||(x<8&&y>20))continue;if(rnd()>.55)s+=`<rect x="${x}" y="${y}" width="1" height="1"/>`}
+ return s+fin(0,0)+fin(22,0)+fin(0,22)+'</svg>'})();
+function openSheet(){step="pick";$("sheet").hidden=false;panel()}
+function closeSheet(){$("sheet").hidden=true;clearInterval(timer)}
+function panel(){
+  clearInterval(timer);const p=$("panel");
+  if(step==="pick"){p.innerHTML=`<div class="grab"></div><h3>Add new source</h3><p class="sub">Choose how the other phone connects.</p>
+   <div class="ways"><button class="way on"><b>📷</b>Scan QR code<br><small>Fastest</small></button><button class="way" onclick="step='code';panel()"><b>🔢</b>Enter a code<br><small>If the camera can't scan</small></button></div>
+   <p class="lbl">Sound</p><div class="seg">${["Mono","Stereo"].map(c=>`<button class="${c===channels?"on":""}" onclick="channels='${c}';panel()">${c} · 48 kHz</button>`).join("")}</div>
+   <p class="lbl">After recording</p><div class="seg"><button class="${copy?"on":""}" onclick="copy=true;panel()">Get full‑quality copy</button><button class="${copy?"":"on"}" onclick="copy=false;panel()">Live sound only</button></div>
+   <button class="primary" onclick="step='qr';panel()">Show QR code</button><button class="ghost" onclick="closeSheet()">Cancel</button>`;return}
+  if(step==="qr"||step==="code"){p.innerHTML=`<div class="grab"></div><h3>Connect the other phone</h3><p class="sub">Both phones must be on the same Wi‑Fi.</p>
+   ${step==="qr"?`<div class="qr">${QR}</div>`:`<div style="text-align:center;font-size:40px;font-weight:700;letter-spacing:10px;margin:6px 0 14px">482 915</div>`}
+   <div class="link"><span>remotemic.vercel.app/${step==="qr"?"c/482915":""}</span><button>Copy</button></div>
+   <ol class="steps"><li>${step==="qr"?"Open the camera on the other phone and scan this code":"On the other phone, open remotemic.vercel.app and type this code"}</li><li>Tap “Allow” when it asks for the microphone</li><li>Keep its screen on while you record</li></ol>
+   <div class="status"><span class="spin"></span>Waiting for the other phone…</div>
+   <button class="ghost" onclick="step='ok';panel()">(mock: simulate phone joining)</button><button class="ghost" onclick="closeSheet()">Cancel</button>`;return}
+  if(step==="ok"){p.innerHTML=`<div class="grab"></div><h3>iPhone connected</h3><p class="sub">Speak into it. The bars should move.</p>
+   <div class="status ok">✓ Connected · ${channels} · 48 kHz · Wi‑Fi strong</div>
+   <div class="meter" id="m">${"<i></i>".repeat(24)}</div>
+   <button class="primary" onclick="remotes=['iPhone'];chosen='iPhone';closeSheet();draw()">Use this microphone</button><button class="ghost" onclick="closeSheet()">Not now</button>`;
+   timer=setInterval(()=>document.querySelectorAll("#m i").forEach((i,k)=>i.style.height=(15+Math.random()*85*Math.sin(k/3+Date.now()/300)**2)+"%"),110)}
+}
+draw();
+</script></body></html>

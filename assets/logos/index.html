@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Pro Dark: own style</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#f4f4f6;margin:0;padding:32px;color:#222}
+h1{margin:0 0 24px;font-size:22px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:24px;max-width:1000px}
+.card{background:#fff;border-radius:16px;padding:20px;text-align:center;box-shadow:0 1px 3px #0001}
+.card svg{width:150px;height:150px}
+.card b{display:block;margin-top:12px}
+.card span{font-size:13px;color:#666}
+</style></head><body>
+<h1>Pro Dark camera, own colors</h1>
+<svg width="0" height="0" style="position:absolute"><defs>
+<linearGradient id="t1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6A3BFF"/><stop offset=".55" stop-color="#E0368C"/><stop offset="1" stop-color="#FF8A3D"/></linearGradient>
+<linearGradient id="r1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6A3BFF"/><stop offset=".5" stop-color="#E0368C"/><stop offset="1" stop-color="#FF8A3D"/></linearGradient>
+<linearGradient id="r2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#35E0FF"/><stop offset=".5" stop-color="#8A5BFF"/><stop offset="1" stop-color="#FF4FA3"/></linearGradient>
+<linearGradient id="r3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFB23D"/><stop offset="1" stop-color="#FF3D6E"/></linearGradient>
+<linearGradient id="r4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C6FF4F"/><stop offset="1" stop-color="#19D3A2"/></linearGradient>
+</defs></svg>
+<div class="grid">
+
+<div class="card"><svg viewBox="0 0 100 100"><rect width="100" height="100" rx="23" fill="url(#t1)"/>
+<rect x="28" y="19" width="22" height="14" rx="4.500" fill="#fff"/><rect x="13" y="27" width="74" height="48" rx="13" fill="#fff"/>
+<circle cx="50" cy="51" r="15" fill="none" stroke="url(#r1)" stroke-width="9"/><circle cx="50" cy="51" r="5" fill="#E0368C"/><circle cx="76" cy="37" r="3" fill="#FF8A3D"/></svg>
+<b>A. Sunset</b><span>White camera on a violet-to-orange tile</span></div>
+
+<div class="card"><svg viewBox="0 0 100 100"><rect width="100" height="100" rx="23" fill="#0F1020"/>
+<rect x="28" y="19" width="22" height="14" rx="4.500" fill="#2A2C47"/><rect x="13" y="27" width="74" height="48" rx="13" fill="#2A2C47"/>
+<circle cx="50" cy="51" r="15" fill="none" stroke="url(#r2)" stroke-width="9"/><circle cx="50" cy="51" r="5" fill="#fff"/><circle cx="76" cy="37" r="3" fill="#FF4FA3"/></svg>
+<b>B. Midnight</b><span>Dark tile, neon cyan-to-pink lens ring</span></div>
+
+<div class="card"><svg viewBox="0 0 100 100"><rect width="100" height="100" rx="23" fill="#F6F1E7"/>
+<rect x="28" y="19" width="22" height="14" rx="4.500" fill="#1E1E1E"/><rect x="13" y="27" width="74" height="48" rx="13" fill="#1E1E1E"/>
+<circle cx="50" cy="51" r="15" fill="none" stroke="url(#r3)" stroke-width="9"/><circle cx="50" cy="51" r="5" fill="#F6F1E7"/><circle cx="76" cy="37" r="3" fill="#FF3D6E"/></svg>
+<b>C. Cream</b><span>Black camera, warm orange-pink ring</span></div>
+
+<div class="card"><svg viewBox="0 0 100 100"><rect width="100" height="100" rx="23" fill="#0D1512"/>
+<rect x="28" y="19" width="22" height="14" rx="4.500" fill="#F2FFF9"/><rect x="13" y="27" width="74" height="48" rx="13" fill="#F2FFF9"/>
+<circle cx="50" cy="51" r="15" fill="none" stroke="url(#r4)" stroke-width="9"/><circle cx="50" cy="51" r="5" fill="#0D1512"/><circle cx="76" cy="37" r="3" fill="#19D3A2"/></svg>
+<b>D. Mint</b><span>White camera on black, lime-to-teal ring</span></div>
+
+</div></body></html>

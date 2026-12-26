@@ -1,0 +1,64 @@
+{
+  "expo": {
+    "name": "Creator Camera",
+    "slug": "creator-camera",
+    "scheme": "creatorcamera",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "plugins": [
+      "./plugins/withShortCmakePaths",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 240,
+          "resizeMode": "contain",
+          "backgroundColor": "#000000",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#000000"
+          }
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Creator Camera uses the camera to show the live preview and take photos and videos.",
+          "microphonePermission": "Creator Camera uses the microphone to record sound with your videos.",
+          "recordAudioAndroid": true,
+          "barcodeScannerEnabled": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Creator Camera opens your photos and videos so you can preview LUTs on them.",
+          "savePhotosPermission": "Creator Camera saves your photos and videos to your gallery.",
+          "granularPermissions": [
+            "photo",
+            "video"
+          ]
+        }
+      ]
+    ],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.creatorcamera.app"
+    },
+    "android": {
+      "package": "com.creatorcamera.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.VIBRATE"
+      ]
+    }
+  }
+}

@@ -1,0 +1,70 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+.pnpm-store/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# generated native folders (rebuilt by "expo prebuild" / "expo run")
+/ios
+/android
+
+# build output of local native modules (their source stays in git)
+/modules/*/android/build/
+/modules/*/android/.cxx/
+/modules/*/ios/build/
+/modules/*/ios/Pods/
+.gradle/
+.kotlin/
+local.properties
+
+# app packages
+*.apk
+*.aab
+*.ipa
+
+# signing keys and credentials
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+*.key
+*.mobileprovision
+/credentials.json
+
+# environment files (keep only the example)
+.env
+.env.*
+!.env.example
+
+# Metro
+.metro-health-check*
+
+# logs and crash dumps
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.hprof
+
+# typescript
+*.tsbuildinfo
+
+# tests
+/coverage/
+
+# editors and OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.orig.*
+
+# Claude Code personal settings
+.claude/settings.local.json

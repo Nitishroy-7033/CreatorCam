@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <!-- The HEIC library needs Android 9. Heic.isPossible keeps older phones away from it, so they still get the app. -->
+  <uses-sdk tools:overrideLibrary="androidx.heifwriter" />
+  <!-- Switching a Bluetooth headset to its microphone. Android grants this without asking. -->
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+  <!-- For Location Tag. The app asks only when the user turns that on. -->
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-feature android:name="android.hardware.location" android:required="false" />
+  <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+</manifest>

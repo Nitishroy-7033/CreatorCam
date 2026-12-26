@@ -1,0 +1,298 @@
+import { requireNativeModule, requireNativeView } from 'expo';
+import type { ComponentType, Ref } from 'react';
+import type { ViewProps } from 'react-native';
+
+/** 20 numbers: rows R, G, B, A of a 4x5 colour matrix. The last column is an offset from 0 to 255. */
+export type ColorMatrix = number[];
+
+export type VideoAbilities = {
+  /** Pictures per second the back camera can hold, highest first. */
+  fps: number[];
+  /** The phone can take noise out of the sound. */
+  clean: boolean;
+  /** Bits per second the phone maker uses, by the short side of the picture ("720", "1080", "2160"). */
+  rates: Record<string, number>;
+};
+
+type NativeModule = {
+  maxZoom(front: boolean): number;
+  applyToPhoto(uri: string, matrix: ColorMatrix, quality: number): Promise<string>;
+  applyToVideo(uri: string, matrix: ColorMatrix | null, smooth: number, shape: number[] | null, lut: string | null, lutAmount: number): Promise<string>;
+  lutPhoto(uri: string, lut: string, amount: number, matrix: ColorMatrix | null, quality: number): Promise<string>;
+  importLut(): Promise<{ path: string; name: string } | null>;
+  deleteLut(path: string): Promise<void>;
+  pickBackdrop(): Promise<string | null>;
+  keepClip(uri: string): Promise<{ uri: string; picture: string; seconds: number }>;
+  dropClip(uri: string): Promise<void>;
+  joinClips(uris: string[]): Promise<string>;
+  cancelJoin(): void;
+  shapePhoto(uri: string, shape: number[], quality: number): Promise<string>;
+  smoothPhoto(uri: string, strength: number, quality: number): Promise<string>;
+  cropPhoto(uri: string, shape: number, quality: number): Promise<string>;
+  photoSizes(front: boolean): string[];
+  copyText(text: string): void;
+  tick(): void;
+  developPortrait(uri: string, quality: number, blur: number): Promise<Developed>;
+  developDocument(uri: string, quality: number): Promise<Developed>;
+  slowDown(uri: string, factor: number, matrix: ColorMatrix | null): Promise<string>;
+  microphones(): string[];
+  catchVolumeKeys(on: boolean): Promise<void>;
+  freeSpace(): number;
+  micLevel(): number;
+  muteMic(on: boolean): void;
+  probeMic(on: boolean): void;
+  micSource(): string;
+  watchPlace(on: boolean): Promise<void>;
+  tagPlace(uri: string, video: boolean): Promise<boolean>;
+  stampPhoto(uri: string, text: string, quality: number): Promise<string>;
+  stampVideo(uri: string, text: string): Promise<string>;
+  canHeic(): boolean;
+  toHeic(uri: string, quality: number): Promise<string>;
+  addListener(event: 'onVolumeKey', listener: (e: { up: boolean; held: boolean }) => void): { remove(): void };
+  addListener(event: 'onTilt', listener: (e: { degrees: number | null }) => void): { remove(): void };
+  videoAbilities(): VideoAbilities;
+  addListener(event: 'onMicrophones', listener: (e: { list: string[] }) => void): { remove(): void };
+  addListener(event: 'onSlowMotion' | 'onJoin', listener: (e: { percent: number }) => void): { remove(): void };
+};
+
+export type LookViewRef = {
+  /** Glides the camera inside to a zoom level (2 for 2x). More seconds is slower and softer. */
+  zoomTo(level: number, seconds: number): Promise<void>;
+  /**
+   * Focuses on a place, given as shares (0 to 1) of the width and height, and sets brightness and white from it.
+   * With `lock`, all three stay as they are until the next focusAt.
+   */
+  focusAt(x: number, y: number, lock: boolean): Promise<void>;
+  /** Brighter or darker than automatic, from -1 to 1. */
+  setBrightness(amount: number): Promise<void>;
+  /** Ends a lock: focus follows the picture again and brightness goes back to automatic. */
+  resetFocus(): Promise<void>;
+  /** "Auto" or a light such as "5500K". It stays across modes and cameras. */
+  setWhite(name: string): Promise<void>;
+};
+
+const native = requireNativeModule<NativeModule>('CameraLooks');
+
+/**
+ * A native function of this module. An app built before the function existed would otherwise crash on start,
+ * so a missing one turns into a clear error only when it is used.
+ */
+function bind<K extends keyof NativeModule>(name: K): NativeModule[K] {
+  const fn = native[name] as unknown as ((...args: unknown[]) => unknown) | undefined;
+  if (typeof fn === 'function') return fn.bind(native) as NativeModule[K];
+  return (() => {
+    throw new Error('This camera feature needs the newest app build. Reinstall the app.');
+  }) as unknown as NativeModule[K];
+}
+
+/** Shows its children (live camera or images) through a colour matrix. */
+export const LookView: ComponentType<ViewProps & {
+  matrix?: ColorMatrix | null;
+  /** Skin smoothing, 0 (off) to 1. Android 13 and newer. */
+  smooth?: number;
+  /** An imported colour table (see importLut) used before the matrix, and how much of it, 0 to 1. Android 13 and newer. */
+  lut?: string | null;
+  lutAmount?: number;
+  /** Face shape amounts, each 0 to 1: slim face, V face, chin, eyes, nose. Android 13 and newer. */
+  shape?: number[] | null;
+  ref?: Ref<LookViewRef> }> = requireNativeView('CameraLooks');
+
+/** The strongest zoom the back or front camera has, for example 15 for 15x. */
+export const maxZoom = bind('maxZoom');
+/** Saves a filtered copy of a photo and returns its address. Quality is 0 to 100. */
+export const applyToPhoto = bind('applyToPhoto');
+/** Saves a copy of a video with a colour matrix, face shape and skin smoothing (0 to 1). Takes a while for long clips. */
+/** Saves a reshaped copy of a photo (see LookView's shape). With no face found, gives back the same address. */
+export const shapePhoto = bind('shapePhoto');
+/** Saves a copy of a photo with smoothed skin and returns its address. Strength is 0 to 1. */
+export const smoothPhoto = bind('smoothPhoto');
+/** Saves the centre part of a photo with this shape (width divided by height) and returns its address. */
+export const cropPhoto = bind('cropPhoto');
+export const applyToVideo = bind('applyToVideo');
+
+export type StudioEvent =
+  | { kind: 'ready'; raw: boolean; stockBokeh?: boolean }
+  /** A hint stays on the picture until an empty one comes. A notice shows for a moment. */
+  | { kind: 'error' | 'hint' | 'notice'; message: string }
+  /** 0 to 1, while a night photo collects its frames. */
+  | { kind: 'progress'; value: number }
+  /** Seconds the finished time lapse will last. */
+  | { kind: 'length'; value: number }
+  | { kind: 'code'; text: string }
+  /** It ended by itself, for example because the panorama is as wide as it can be. Call stop(). */
+  | { kind: 'full' };
+
+/** Null means automatic. Shutter is in seconds and ev in stops. */
+export type ProValues = { iso: number | null; shutter: number | null; ev: number; white: string };
+
+export type StudioRef = {
+  /** Takes a photo. Pro with RAW gives two files: the photo and the negative. */
+  take(): Promise<string[]>;
+  start(): Promise<void>;
+  /** Ends what start() began and gives the finished file. */
+  stop(): Promise<string>;
+  /** Video only: holds the clip, or goes on with it. */
+  pause(on: boolean): Promise<void>;
+  /** Image Background only: the middle and width of the camera shape, as shares of the whole 16:9 picture. */
+  placeBox(x: number, y: number, width: number): Promise<void>;
+  /** Dual Video: the box and the area behind it, each [middle x, middle y, width, height, roundness]. `swap` puts the other camera in the box. */
+  setDual(box: number[], back: number[], swap: boolean): Promise<void>;
+};
+
+/** The modes with `liveLook` only. The colours, smoothing and face shape are recorded straight into the file. */
+export type VideoValues = {
+  /** The short side of the picture: 720, 1080 or 2160. */
+  size: number;
+  stabilize: boolean;
+  /** Save the front camera the way the screen shows it. */
+  mirrorFront: boolean;
+  matrix: ColorMatrix | null;
+  smooth: number;
+  shape: number[] | null;
+  lut: string | null;
+  lutAmount: number;
+  /** Width divided by height of the saved picture: the middle of the 16:9 picture, cut to this shape. */
+  cut: number;
+  /** H.265 when true, H.264 when not. */
+  hevc: boolean;
+  /** 1 is the phone maker's own amount of data per second. */
+  quality: number;
+  /** Image Background: the shape of the camera and the address of the picture behind it. */
+  box: 'circle' | 'box' | 'square' | null;
+  back: string | null;
+  /** Pictures per second. */
+  fps: number;
+  /** One of the keys from microphones(), or "auto". */
+  mic: string;
+  /** 1 leaves the sound as loud as it is. */
+  gain: number;
+  /** Take noise out of the sound. */
+  clean: boolean;
+  stereo: boolean;
+  /** The clip ends by itself after this many seconds, not counting pauses. 0 means never. */
+  limit: number;
+  /** Keep the screen on while recording. */
+  awake: boolean;
+};
+
+export type StudioProps = ViewProps & {
+  mode: string;
+  /** Portrait background blur, 0 to 1. */
+  blur?: number;
+  front: boolean;
+  torch: boolean;
+  /** Flash by itself when it is dark. */
+  flashAuto: boolean;
+  /** Width divided by height of the saved picture. */
+  shape: number;
+  /** Such as 4080x3060; empty for the largest. */
+  photoSize?: string;
+  quality: number;
+  raw: boolean;
+  /** Photo mode: mix three photos of different brightness into one. */
+  hdr: boolean;
+  pro: ProValues;
+  recordSound: boolean;
+  clickSound: boolean;
+  /** Time lapse: how many times faster than real life. */
+  speed: number;
+  video?: VideoValues;
+  /** The watermark that goes into the video while it is recorded, or null for none. */
+  stamp?: string | null;
+  onStudio: (event: { nativeEvent: StudioEvent }) => void;
+  ref?: Ref<StudioRef>;
+};
+
+type Developed = { uri: string; found: boolean };
+
+/** The live camera for the modes the normal camera view cannot do. */
+export const StudioView: ComponentType<StudioProps> = requireNativeView('CameraLooks', 'Studio');
+
+/** Plays one saved clip, fitted inside the view. */
+export const ClipPlayer: ComponentType<ViewProps & { uri: string; playing: boolean; onEnd: (e: { nativeEvent: { failed?: boolean } }) => void }> =
+  requireNativeView('CameraLooks', 'ClipPlayer');
+
+/** Saves a copy of a photo with an imported colour table and then a matrix. Amount is 0 to 1, quality 0 to 100. */
+export const lutPhoto = bind('lutPhoto');
+/** Lets the user pick a .cube file and keeps it in the app. Null when nothing was picked. */
+export const importLut = bind('importLut');
+export const deleteLut = bind('deleteLut');
+/** Lets the user pick a picture and keeps a copy in the app. Null when nothing was picked. */
+export const pickBackdrop = bind('pickBackdrop');
+/** Moves a new clip to a place that Android never clears, and makes its small picture. */
+export const keepClip = bind('keepClip');
+export const dropClip = bind('dropClip');
+/** Stops a running join. Its promise then fails with "Cancelled" and no file is left. */
+export function cancelJoin() {
+  native.cancelJoin();
+}
+/** Joins clips in this order into one new video. */
+export async function joinClips(uris: string[], onPercent: (percent: number) => void) {
+  const listener = native.addListener('onJoin', (e) => onPercent(e.percent));
+  try {
+    return await native.joinClips(uris);
+  } finally {
+    listener.remove();
+  }
+}
+
+/** The connected microphones as keys: "phone", "wired", "usb:Name" or "bluetooth:Name". */
+export const microphones = bind('microphones');
+export const videoAbilities = bind('videoAbilities');
+/** Calls `changed` each time a microphone is plugged in or removed. Returns how to stop. */
+export function watchMicrophones(changed: (list: string[]) => void) {
+  const listener = native.addListener('onMicrophones', (e) => changed(e.list));
+  return () => listener.remove();
+}
+
+/** While on, the volume buttons call watchVolumeKeys and leave the volume alone. */
+export const catchVolumeKeys = bind('catchVolumeKeys');
+/** `held` is true for the repeats of a button that is kept down. Returns how to stop. */
+export function watchVolumeKeys(pressed: (up: boolean, held: boolean) => void) {
+  const listener = native.addListener('onVolumeKey', (e) => pressed(e.up, e.held));
+  return () => listener.remove();
+}
+/** Degrees the phone is turned clockwise from upright, or null while it lies flat. Returns how to stop. */
+export function watchTilt(turned: (degrees: number | null) => void) {
+  const listener = native.addListener('onTilt', (e) => turned(e.degrees));
+  return () => listener.remove();
+}
+/** Bytes that photos and videos can still use. */
+export const freeSpace = bind('freeSpace');
+/** How loud the microphone is in the clip being recorded (live-look modes), 0 to 1. */
+export const micLevel = bind('micLevel');
+/** Silences the sound of the clip being recorded (live-look modes) until called with false. */
+export const muteMic = bind('muteMic');
+/** Normal video modes: listens to the microphone only to measure it, for the meter. Call with false to stop. */
+export const probeMic = bind('probeMic');
+/** The microphone being recorded with, said for people, such as "Phone mic" or "USB · Rode Wireless GO". */
+export const micSource = bind('micSource');
+/** Looks where the phone is, for tagPlace. Needs the location permission. */
+export const watchPlace = bind('watchPlace');
+/** Writes where the phone is into a finished photo or video. False when the phone does not know it yet. */
+export const tagPlace = bind('tagPlace');
+/** Saves a copy of a photo or video with the watermark text at the bottom left. */
+export const stampPhoto = bind('stampPhoto');
+export const stampVideo = bind('stampVideo');
+export const canHeic = bind('canHeic');
+/** Saves a finished JPEG again as HEIC and gives the new file. The JPEG stays. */
+export const toHeic = bind('toHeic');
+
+/** Every photo size of the back or front camera, as "4080x3060". */
+export const nativePhotoSizes = bind('photoSizes');
+export const copyText = bind('copyText');
+/** A light buzz and soft click, like a dial notch. */
+export const tick = bind('tick');
+/** Blurs what is behind a person. `found` is false when there is nobody, and the photo stays as it was. */
+export const developPortrait = bind('developPortrait');
+/** Cuts out a page, straightens and cleans it. `found` is false when there is no page to see. */
+export const developDocument = bind('developDocument');
+/** Plays a clip 2, 4 or 8 times slower, drawing the missing pictures in between. */
+export async function slowDown(uri: string, factor: number, matrix: ColorMatrix | null, onPercent: (percent: number) => void) {
+  const listener = native.addListener('onSlowMotion', (e) => onPercent(e.percent));
+  try {
+    return await native.slowDown(uri, factor, matrix);
+  } finally {
+    listener.remove();
+  }
+}

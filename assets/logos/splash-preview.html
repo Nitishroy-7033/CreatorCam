@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Launch animation preview</title>
+<style>
+body{margin:0;background:#e9e9ee;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;padding:24px;gap:16px}
+.phone{width:300px;height:620px;border-radius:40px;background:#fff;box-shadow:0 10px 40px #0003;position:relative;overflow:hidden;border:10px solid #111}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px}
+.logo{width:150px;height:150px}
+.name{font-size:24px;font-weight:700;letter-spacing:.5px;color:#202124;opacity:0;transform:translateY(8px)}
+.cam{position:absolute;inset:0;background:#000;opacity:0;display:flex;align-items:flex-end;justify-content:center;padding-bottom:60px}
+.shutter{width:64px;height:64px;border-radius:50%;border:5px solid #fff}
+button{font:inherit;padding:10px 22px;border-radius:20px;border:0;background:#202124;color:#fff;cursor:pointer}
+p{margin:0;color:#555;font-size:14px;max-width:420px;text-align:center}
+
+/* timeline: total 2.6s, then fade to camera */
+.play .body{animation:pop .5s cubic-bezier(.2,1.4,.4,1) both}
+.play .bump{animation:pop .5s .08s cubic-bezier(.2,1.4,.4,1) both}
+.play .seg{animation:fade .35s ease-out both}
+.play .s1{animation-delay:.45s}.play .s2{animation-delay:.6s}.play .s3{animation-delay:.75s}.play .s4{animation-delay:.9s}
+.play .core{animation:pop .35s 1.25s cubic-bezier(.2,1.6,.4,1) both}
+.play .dot{animation:pop .3s 1.4s both, blink .5s 1.8s 2 alternate}
+.play .lens{animation:spin 1.6s .45s cubic-bezier(.3,0,.2,1) both}
+.play .name{animation:rise .5s 1.5s ease-out forwards}
+.play .stage{animation:out .4s 2.6s ease-in forwards}
+.play .cam{animation:in .4s 2.6s ease-in forwards}
+.body,.bump,.core,.dot{transform-box:fill-box;transform-origin:center}
+.lens{transform-box:view-box;transform-origin:50px 51px}
+@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes spin{from{transform:rotate(-90deg)}to{transform:rotate(0)}}
+@keyframes blink{to{opacity:.2}}
+@keyframes rise{to{opacity:1;transform:none}}
+@keyframes out{to{opacity:0;transform:scale(1.08)}}
+@keyframes in{to{opacity:1}}
+</style></head><body>
+<div class="phone"><div id="p">
+  <div class="stage">
+    <svg class="logo" viewBox="0 0 100 100">
+      <rect class="bump" x="28" y="19" width="22" height="14" rx="4.5" fill="#202124"/>
+      <rect class="body" x="13" y="27" width="74" height="48" rx="13" fill="#202124"/>
+      <g class="lens"><g fill="none" stroke-width="9" transform="rotate(-135 50 51)">
+        <circle class="seg s1" cx="50" cy="51" r="15" stroke="#EA4335" stroke-dasharray="23.56 70.69"/>
+        <circle class="seg s2" cx="50" cy="51" r="15" stroke="#FBBC04" stroke-dasharray="23.56 70.69" stroke-dashoffset="-23.56"/>
+        <circle class="seg s3" cx="50" cy="51" r="15" stroke="#34A853" stroke-dasharray="23.56 70.69" stroke-dashoffset="-47.12"/>
+        <circle class="seg s4" cx="50" cy="51" r="15" stroke="#4285F4" stroke-dasharray="23.56 70.69" stroke-dashoffset="-70.68"/>
+      </g></g>
+      <circle class="core" cx="50" cy="51" r="5" fill="#fff"/>
+      <circle class="dot" cx="76" cy="37" r="3" fill="#EA4335"/>
+    </svg>
+    <div class="name">Creator Camera</div>
+  </div>
+  <div class="cam"><div class="shutter"></div></div>
+</div></div>
+<button onclick="replay()">Replay</button>
+<p>About 3 seconds: camera pops in, the four lens colors draw in, the record light blinks, the name appears, then it fades straight into the camera. The name will change to whatever you pick.</p>
+<script>
+function replay(){const p=document.getElementById('p');p.className='';void p.offsetWidth;p.className='play';}
+replay();
+</script>
+</body></html>

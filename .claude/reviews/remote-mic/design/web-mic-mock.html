@@ -1,0 +1,57 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Remote mic: web page mock</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#2a2a2d;color:#fff;font:16px -apple-system,system-ui,sans-serif;display:flex;justify-content:center;padding:20px}
+.phone{width:390px;height:820px;background:radial-gradient(120% 60% at 50% 0%,#3a2400 0%,#000 60%);border-radius:36px;overflow:hidden;position:relative;display:flex;flex-direction:column;padding:50px 22px 26px}
+button{font:inherit;color:inherit;border:0;cursor:pointer;background:none}
+.top{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px}
+.logo{width:30px;height:30px;border-radius:9px;background:#FF9500;color:#000;display:grid;place-items:center}
+.pill{margin-left:auto;font-size:12px;font-weight:600;padding:5px 10px;border-radius:20px;background:#ffffff14;display:flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:#8E8E93}.pill.on .dot{background:#34C759;animation:p 1.4s infinite}.pill.rec .dot{background:#FF3B30;animation:p .9s infinite}
+@keyframes p{50%{opacity:.3}}
+.mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+h1{font-size:26px;margin:0 0 8px}.sub{color:#ffffffa0;font-size:15px;margin:0 0 30px;line-height:1.4;max-width:290px}
+.mic{width:170px;height:170px;border-radius:50%;background:#FF9500;color:#000;font-size:64px;display:grid;place-items:center;position:relative;box-shadow:0 10px 40px #FF950055;transition:transform .15s}
+.mic:active{transform:scale(.96)}
+.mic.live{background:#1C1C1E;color:#FF9500;box-shadow:none;border:3px solid #FF9500}
+.ring{position:absolute;inset:-14px;border-radius:50%;border:2px solid #FF9500;opacity:0;transition:transform .1s,opacity .1s}
+.meter{display:flex;gap:4px;height:44px;align-items:center;margin-top:30px;width:240px}
+.meter i{flex:1;background:#FF9500;border-radius:3px;height:6%;transition:height .1s}
+.time{font-variant-numeric:tabular-nums;font-size:15px;color:#ffffffa0;margin-top:12px;height:20px}
+.card{background:#1C1C1E;border-radius:18px;padding:6px 14px;margin-bottom:12px}
+.r{display:flex;align-items:center;justify-content:space-between;min-height:46px;border-bottom:1px solid #ffffff14;font-size:15px}.r:last-child{border:0}
+.seg{display:flex;background:#2C2C2E;border-radius:10px;padding:2px}.seg button{padding:5px 12px;border-radius:8px;font-size:13px;color:#ffffffa0}.seg .on{background:#FF9500;color:#000;font-weight:600}
+.hint{font-size:12px;color:#ffffff80;text-align:center;line-height:1.4}
+.code{display:flex;gap:8px;justify-content:center;margin:0 0 20px}.code span{width:40px;height:52px;border-radius:12px;background:#1C1C1E;display:grid;place-items:center;font-size:24px;font-weight:700;border:1.5px solid #ffffff20}
+.primary{width:100%;background:#FF9500;color:#000;font-weight:700;border-radius:14px;padding:15px}
+.note{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#FF9500;color:#000;font-size:11px;padding:3px 10px;border-radius:10px;font-weight:600}
+.up{height:6px;background:#2C2C2E;border-radius:3px;overflow:hidden;width:240px;margin-top:14px}.up i{display:block;height:100%;background:#34C759;width:0;transition:width .2s}
+</style></head><body>
+<div class="phone" id="app"></div>
+<script>
+let st="join",ch="Mono",t0,tm,mt;const app=document.getElementById("app");
+const head=(cls,txt)=>`<span class="note">MOCK · remotemic.vercel.app in Safari</span><div class="top"><span class="logo">🎙</span>Remote Mic<span class="pill ${cls}"><span class="dot"></span>${txt}</span></div>`;
+function draw(){clearInterval(tm);clearInterval(mt);
+ if(st==="join"){app.innerHTML=head("","Not connected")+`<div class="mid"><h1>Join a camera</h1><p class="sub">Scan the QR code on the camera phone, or type the 6‑digit code shown there.</p>
+  <div class="code">${"482915".split("").map(d=>`<span>${d}</span>`).join("")}</div>
+  <button class="primary" onclick="st='allow';draw()">Connect</button></div><p class="hint">Both phones must be on the same Wi‑Fi.</p>`;return}
+ if(st==="allow"){app.innerHTML=head("","Connecting…")+`<div class="mid"><h1>Allow the microphone</h1><p class="sub">Safari will ask for access. Tap “Allow” so the camera can hear this phone.</p>
+  <button class="mic" onclick="st='ready';draw()">🎙</button><p class="sub" style="margin-top:22px">Tap the mic</p></div>`;return}
+ const live=st!=="ready"&&st!=="sending";
+ app.innerHTML=head(st==="rec"?"rec":"on",st==="rec"?"Recording on camera":"Connected to Camera")+`<div class="mid">
+  <button class="mic ${live?"live":""}" onclick="st=st==='ready'?'live':'ready';draw()"><span class="ring" id="ring"></span>${live?"■":"🎙"}</button>
+  <div class="meter" id="m">${"<i></i>".repeat(20)}</div>
+  <div class="time" id="time">${st==="ready"?"Tap to start sending sound":st==="sending"?"Sending full‑quality copy… keep this page open":"Live · sending to the camera"}</div>
+  ${st==="sending"?'<div class="up"><i id="up"></i></div>':""}</div>
+  <div class="card"><div class="r">Sound<div class="seg">${["Mono","Stereo"].map(c=>`<button class="${c===ch?"on":""}" onclick="ch='${c}';draw()">${c}</button>`).join("")}</div></div>
+  <div class="r">Quality<span style="color:#ffffffa0">48 kHz · Wi‑Fi strong</span></div>
+  <div class="r">Screen<span style="color:#34C759">Kept awake ✓</span></div></div>
+  <p class="hint">${st==="ready"?"(mock) ":""}Keep this page open and the screen on. Locking the phone stops the mic.</p>
+  ${st==="live"?'<button style="color:#ffffff60;font-size:12px;margin-top:6px" onclick="st=\'rec\';t0=Date.now();draw()">(mock: camera starts recording)</button>':""}
+  ${st==="rec"?'<button style="color:#ffffff60;font-size:12px;margin-top:6px" onclick="st=\'sending\';draw()">(mock: camera stops recording)</button>':""}`;
+ if(live){mt=setInterval(()=>{let peak=0;document.querySelectorAll("#m i").forEach((i,k)=>{const v=10+Math.random()*90*Math.abs(Math.sin(k/2.5+Date.now()/260));peak=Math.max(peak,v);i.style.height=v+"%"});
+  const r=document.getElementById("ring");r.style.opacity=peak/150;r.style.transform=`scale(${1+peak/700})`},110)}
+ if(st==="rec")tm=setInterval(()=>{const s=Math.floor((Date.now()-t0)/1000);document.getElementById("time").innerHTML=`<span style="color:#FF3B30">●</span> REC ${String(Math.floor(s/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`},250);
+ if(st==="sending"){let w=0;tm=setInterval(()=>{w+=6;document.getElementById("up").style.width=w+"%";if(w>=100){st="live";draw()}},200)}
+}
+draw();
+</script></body></html>

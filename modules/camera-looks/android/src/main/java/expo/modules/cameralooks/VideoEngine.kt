@@ -1,0 +1,1288 @@
+package expo.modules.cameralooks
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.PointF
+import android.graphics.SurfaceTexture
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLExt
+import android.opengl.EGLSurface
+import android.opengl.GLES11Ext
+import android.opengl.GLES20
+import android.opengl.GLES30
+import android.opengl.GLUtils
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.PerformanceHintManager
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import android.util.Size
+import android.view.Surface
+import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceRequest
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.Segmenter
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.Executor
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** What the engine does to every frame. The same picture goes to the screen and into the file. */
+class VideoLook(
+  /** Android's 4x5 colour matrix (offsets 0 to 255), or null for the untouched picture. */
+  val matrix: FloatArray? = null,
+  /** Skin smoothing, 0 to 1. */
+  val smooth: Float = 0f,
+  val shape: ShapeAmounts? = null,
+  /** An imported colour table, used before the matrix, and how much of it (0 to 1). */
+  val lut: Lut? = null,
+  val lutAmount: Float = 1f,
+)
+
+/**
+ * Image Background: the camera sits in a shape on top of a picture. The place is the middle of the shape, as shares of
+ * the whole 16:9 picture with y going down. `width` is a share of the picture's width.
+ */
+class VideoBox(
+  val kind: String,
+  val x: Float,
+  val y: Float,
+  val width: Float,
+  /** Width divided by height. */
+  val aspect: Float = if (kind == "box") 3f / 4 else 1f,
+  /** How round the corners are, as a share of half the width. */
+  val round: Float = when (kind) {
+    "circle" -> 1f
+    "box" -> 0.22f
+    else -> 0.06f
+  },
+)
+
+/**
+ * Dual Video: one camera in `box`, the other in the area behind it. The area is given like the box (middle, width and
+ * height as shares of the picture, y going down) with its corner roundness in pixels. `swap` puts the second camera in
+ * the box.
+ */
+class DualLayout(val box: VideoBox, val backX: Float, val backY: Float, val backW: Float, val backH: Float, val backRound: Float, val swap: Boolean)
+
+/**
+ * The one place where video frames are changed. Camera frames come in, every step runs on the GPU, and the result is
+ * drawn both on the screen and into the running recording.
+ *
+ * The camera can be swapped at any time: each camera gets its own input, and the recording only sees finished pictures.
+ * All pictures inside are upright for a phone held normally, and mirrored for the front camera, as on the screen.
+ */
+class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
+  private val thread = HandlerThread("video-engine", Process.THREAD_PRIORITY_VIDEO).apply { start() }
+  private val handler = Handler(thread.looper)
+  /** Everything here runs on the engine's own thread. */
+  val executor = Executor { handler.post(it) }
+
+  @Volatile var look = VideoLook()
+  /** Save the front camera as the screen shows it. When off, the file is turned back, so writing can be read. */
+  @Volatile var mirrorFront = true
+  /** The camera in a shape over `setBack`'s picture, or null for the normal full picture. */
+  @Volatile var box: VideoBox? = null
+  /** The watermark that goes into the file, or null for none. The screen shows its own. */
+  @Volatile var stamp: String? = null
+  /** Dual Video: both cameras in one picture. Null shows only the first camera. */
+  @Volatile var dual: DualLayout? = null
+  /** Dual Video: the second camera binds its preview here. */
+  val secondCamera: Preview.SurfaceProvider = Preview.SurfaceProvider { request ->
+    if (stopped) {
+      request.willNotProvideSurface()
+      return@SurfaceProvider
+    }
+    run {
+      try {
+        val new = open(request.resolution, !nextIsFront, asSecond = true)
+        request.provideSurface(new.surface, executor) { close(new) }
+      } catch (e: Exception) {
+        request.willNotProvideSurface()
+        onError(e)
+      }
+    }
+    Unit
+  }
+  /** Blur behind a person, 0 to 1. Null turns the person finder off. */
+  @Volatile var blur: Float? = null
+  /** Called on the engine's thread with the first picture of each camera. */
+  var onFirstFrame: () -> Unit = {}
+  /** Called on the engine's thread when a person comes into view or leaves (only while `blur` is set). */
+  var onPerson: (Boolean) -> Unit = {}
+  /** Called on the engine's thread when the GPU fails. */
+  var onError: (Exception) -> Unit = {}
+
+  private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
+  private var context: EGLContext = EGL14.EGL_NO_CONTEXT
+  private var config: EGLConfig? = null
+  private var idle: EGLSurface = EGL14.EGL_NO_SURFACE
+  private var screen: Output? = null
+  private var file: Output? = null
+  private var clip: ClipWriter? = null
+  private var input: Input? = null
+  private var other: Input? = null // Dual Video's second camera
+  private var otherPicture: Canvas? = null
+  private var stopped = false
+  private var skipped = false
+  private var hint: PerformanceHintManager.Session? = null
+
+  private var size = Size(1080, 1920) // upright
+  private var first: Canvas? = null
+  private var second: Canvas? = null
+  private var small: Canvas? = null
+  private lateinit var cameraStep: Program
+  private lateinit var smoothStep: Program
+  private lateinit var copyStep: Program
+  private lateinit var maskStep: Program
+  private lateinit var discStep: Program
+
+  private class Output(val surface: EGLSurface, val width: Int, val height: Int)
+  private class Canvas(val texture: Int, val frame: Int, val width: Int, val height: Int)
+  private class Input(val texture: Int, val source: SurfaceTexture, val surface: Surface, val size: Size, val front: Boolean) {
+    val turn = FloatArray(16)
+    var clockGap = Long.MIN_VALUE
+    var frames = 0
+  }
+
+  // ---------------------------------------------------------------- called from outside
+
+  /** Set just before a camera is bound: whether the next input is the front camera. */
+  @Volatile var nextIsFront = false
+
+  /** The size of the finished picture, given as the long and the short side. */
+  fun setSize(long: Int, short: Int) = run {
+    if (size.width == short && size.height == long) return@run
+    size = Size(short, long)
+    dropCanvases()
+  }
+
+  fun setScreen(surface: SurfaceTexture, width: Int, height: Int) = run {
+    ready()
+    dropScreen()
+    screen = Output(window(surface), width, height)
+  }
+
+  /** Waits, because the surface is destroyed as soon as this returns. */
+  fun clearScreen() {
+    if (!thread.isAlive) return
+    val done = java.util.concurrent.CountDownLatch(1)
+    handler.post {
+      runCatching { dropScreen() }
+      done.countDown()
+    }
+    done.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+  }
+
+  /** From the next frame on, everything is also written to this clip. Its shape cuts the middle out of the picture. */
+  fun record(writer: ClipWriter) = run {
+    ready()
+    file = Output(window(writer.surface), writer.width, writer.height)
+    val shape = writer.height.toFloat() / writer.width // the file lies on its side
+    val whole = size.width.toFloat() / size.height
+    cutX = minOf(1f, shape / whole)
+    cutY = minOf(1f, whole / shape)
+    clip = writer
+    // Asks the phone to keep its speed up for this thread. Without it the clock drops between frames.
+    if (Build.VERSION.SDK_INT >= 31 && hint == null) hint = runCatching {
+      app.getSystemService(PerformanceHintManager::class.java)?.createHintSession(intArrayOf(Process.myTid()), 16_000_000L)
+    }.getOrNull()
+  }
+
+  /** No more frames go to the clip. `then` runs once the last one has been handed over. */
+  fun endRecord(then: () -> Unit) = run {
+    clip = null
+    file?.let {
+      idleNow()
+      EGL14.eglDestroySurface(display, it.surface)
+    }
+    file = null
+    then()
+  }
+
+  private var cutX = 1f
+  private var cutY = 1f
+
+  /**
+   * Call this just before the camera is swapped. The last picture stays, going softly out of focus, on the screen and
+   * in the running clip until the next camera delivers.
+   */
+  fun hold() = run {
+    val from = input ?: return@run
+    if (from.frames == 0) return@run
+    idleNow()
+    val w = (size.width * minOf(1f, 1080f / size.width)).toInt()
+    val h = w * size.height / size.width
+    val sharp = still ?: canvas(w, h).also { still = it }
+    into(sharp)
+    drawCamera(from, Draw(w, h, plain = true))
+    val little = stillSmall ?: canvas(w / 6, h / 6).also { stillSmall = it }
+    into(little)
+    copy(sharp, Output(idle, little.width, little.height), SAME, little.height.toFloat())
+    val soft = stillSoft ?: canvas(w / 6, h / 6).also { stillSoft = it }
+    into(soft)
+    disc(little, null, 0.05f * little.width)
+    input = null
+    heldFront = from.front
+    heldSince = System.nanoTime()
+    lag = heldSince - lastTime
+    fadeSince = 0L
+    mask = null
+    handler.removeCallbacks(holding)
+    handler.post(holding)
+  }
+
+  private var still: Canvas? = null
+  private var stillSmall: Canvas? = null
+  private var stillSoft: Canvas? = null
+  private var heldFront = false
+  private var lastTime = 0L // when the newest camera picture was taken
+  private var lag = 0L // pictures reach us this long after that. Held ones keep it, so times go on evenly.
+  private var heldSince = 0L // 0 when nothing is held
+  private var fadeSince = 0L // when the next camera's first picture came
+
+  /** Draws the held picture at the normal speed, so the clip has no hole. */
+  private val holding = object : Runnable {
+    override fun run() {
+      if (stopped || heldSince == 0L || fadeSince != 0L) return
+      handler.postDelayed(this, 33)
+      try {
+        show(null, System.nanoTime() - lag)
+      } catch (e: Exception) {
+        heldSince = 0L
+        onError(e)
+      }
+    }
+  }
+
+  fun release() {
+    handler.post {
+      stopped = true
+      segmenter?.close()
+      segmenter = null
+      if (Build.VERSION.SDK_INT >= 31) hint?.close()
+      runCatching { dropScreen() }
+      runCatching { dropCanvases() }
+      if (display != EGL14.EGL_NO_DISPLAY) {
+        EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        EGL14.eglDestroySurface(display, idle)
+        EGL14.eglDestroyContext(display, context)
+        EGL14.eglReleaseThread()
+        display = EGL14.EGL_NO_DISPLAY
+      }
+      // The camera may still give its surface back a little later, so the thread stays for a moment.
+      handler.postDelayed({ thread.quitSafely() }, 3000)
+    }
+  }
+
+  /** Runs on the engine's thread. A GPU failure is reported and never crashes the app. */
+  private fun run(block: () -> Unit) {
+    handler.post {
+      if (stopped) return@post
+      try {
+        block()
+      } catch (e: Exception) {
+        Log.e(TAG, "The video engine failed", e)
+        onError(e)
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- camera in
+
+  override fun onSurfaceRequested(request: SurfaceRequest) {
+    if (stopped) {
+      request.willNotProvideSurface()
+      return
+    }
+    try {
+      val new = open(request.resolution, nextIsFront)
+      request.provideSurface(new.surface, executor) { close(new) }
+    } catch (e: Exception) {
+      request.willNotProvideSurface()
+      onError(e)
+    }
+  }
+
+  /** A new source of pictures. They lie on their side, as camera pictures do. Engine thread only. */
+  private fun open(resolution: Size, front: Boolean, asSecond: Boolean = false): Input {
+    ready()
+    val ids = IntArray(1)
+    GLES20.glGenTextures(1, ids, 0)
+    GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, ids[0])
+    smoothEdges(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+    val source = SurfaceTexture(ids[0])
+    source.setDefaultBufferSize(resolution.width, resolution.height)
+    val new = Input(ids[0], source, Surface(source), resolution, front)
+    source.setOnFrameAvailableListener({ run { frame(new) } }, handler)
+    if (asSecond) other = new else input = new
+    Log.i(TAG, "camera input $resolution, front=$front")
+    return new
+  }
+
+  private fun close(old: Input) {
+    if (input === old) input = null
+    if (other === old) other = null
+    old.source.setOnFrameAvailableListener(null)
+    old.surface.release()
+    old.source.release()
+    if (!stopped) GLES20.glDeleteTextures(1, intArrayOf(old.texture), 0)
+  }
+
+  /** For tests: a surface that takes pictures from something other than a camera. */
+  fun openSource(resolution: Size, front: Boolean, ready: (Surface) -> Unit) = run { ready(open(resolution, front).surface) }
+
+  private fun frame(from: Input) {
+    if (from === other) {
+      // The second camera only keeps its newest picture. The first one decides when a picture is made.
+      from.source.updateTexImage()
+      from.source.getTransformMatrix(from.turn)
+      if (from.frames++ == 0) Log.i(TAG, "second camera: first picture")
+      return
+    }
+    if (from !== input) return // a camera that was just swapped out
+    idleNow()
+    from.source.updateTexImage()
+    from.source.getTransformMatrix(from.turn)
+    val now = System.nanoTime()
+    // Some cameras count time while the phone sleeps and some do not. Sound uses System.nanoTime, so frames must too.
+    if (from.clockGap == Long.MIN_VALUE) {
+      val other = SystemClock.elapsedRealtimeNanos() - now
+      val stamp = from.source.timestamp
+      from.clockGap = if (abs(stamp - now) <= abs(stamp - other - now)) 0L else other
+    }
+    if (from.frames++ == 0) {
+      Log.i(TAG, "first camera: first picture, dual=${dual != null}")
+      if (heldSince != 0L) {
+        Log.i(TAG, "camera swapped in ${(now - heldSince) / 1_000_000} ms")
+        fadeSince = now
+      }
+      onFirstFrame()
+    }
+    lastTime = from.source.timestamp - from.clockGap
+    show(from, lastTime)
+  }
+
+  /** One picture for the file and the screen. Without a camera (`from` is null) it is the held one. */
+  private fun show(from: Input?, time: Long) {
+    val began = System.nanoTime()
+    idleNow()
+    if (fadeSince != 0L && began - fadeSince > FADE) {
+      fadeSince = 0L
+      heldSince = 0L
+    }
+    val look = look
+    val shape = look.shape?.takeIf { it.any }
+    if (from != null) {
+      if (shape != null) lookForFace(from) else face = null
+      if (blur != null) lookForPerson(from) else person = 0f
+    }
+    // Smoothing needs the finished colours around each point, so it works from a stored picture. Without it the
+    // camera is drawn straight to the file and the screen: a stored 4K picture costs too much time per frame.
+    // Dual Video: the camera behind is drawn first into a stored picture, the boxed one goes through every step.
+    val pair = dual?.takeIf { from != null && (other?.frames ?: 0) > 0 }
+    val boxed = if (pair != null && pair.swap) other!! else from
+    if (pair != null) paintBehind(if (pair.swap) from!! else other!!)
+    dualNow = pair
+    val done = if (look.smooth > 0f) paint(boxed) else null
+    val simple = done != null && box == null && pair == null && person == 0f
+    val front = boxed?.front ?: heldFront
+    val writer = clip
+    val out = file
+    if (writer != null && out != null) {
+      val at = writer.timeOf(time, true)
+      if (at != null) {
+        current(out)
+        val unmirror = front && !mirrorFront
+        if (simple && size.width <= 1080) copy(done!!, out, cut(fileTurn(writer.held, unmirror)), size.height.toFloat())
+        else drawCamera(boxed, Draw(out.width, out.height, cut(fileTurn(writer.held, false)), size.height.toFloat(), done,
+          flipX = unmirror && writer.held % 180 == 0, flipY = unmirror && writer.held % 180 != 0))
+        stamp?.takeIf { it.isNotBlank() }?.let { drawStamp(it, out, (90 + writer.held) % 360) }
+        EGLExt.eglPresentationTimeANDROID(display, out.surface, at)
+        EGL14.eglSwapBuffers(display, out.surface)
+        writer.frameSent(at)
+      }
+    }
+    // The file comes first. When it took most of this frame's time, the screen skips one, but never two in a row.
+    val skip = writer != null && !skipped && System.nanoTime() - began > 18_000_000
+    skipped = skip
+    if (!skip) screen?.let {
+      current(it)
+      EGL14.eglSwapInterval(display, 0) // a busy screen must never hold up the recording
+      val turn = fill(it)
+      if (simple && it.width <= done!!.height) copy(done, it, turn, it.height / turn[5])
+      else drawCamera(boxed, Draw(it.width, it.height, turn, it.height / turn[5], done))
+      EGL14.eglSwapBuffers(display, it.surface)
+    }
+    if (Build.VERSION.SDK_INT >= 31) hint?.reportActualWorkDuration(System.nanoTime() - began)
+    if (TIMING) {
+      spent += System.nanoTime() - began
+      if (++shown % 60 == 0) {
+        Log.i(TAG, "each picture took ${spent / 60_000} us")
+        spent = 0
+      }
+    }
+  }
+
+  private var mark = 0 // the texture with the watermark
+  private var markOf: Pair<String, Int>? = null // the text and picture size it was made for
+  private var markWidth = 0
+  private var markHeight = 0
+
+  private fun drawStamp(text: String, to: Output, turned: Int) {
+    val short = minOf(to.width, to.height)
+    if (markOf != text to short) {
+      val picture = Stamp.draw(text, short)
+      if (mark == 0) mark = IntArray(1).also { GLES20.glGenTextures(1, it, 0) }[0]
+      GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+      GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, mark)
+      GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, picture, 0)
+      smoothEdges(GLES20.GL_TEXTURE_2D)
+      markWidth = picture.width
+      markHeight = picture.height
+      picture.recycle()
+      markOf = text to short
+    }
+    val at = Stamp.spot(to.width, to.height, turned, markWidth, markHeight)
+    GLES20.glViewport(at.x, at.y, at.width, at.height)
+    copyStep.use()
+    copyStep.texture(GLES20.GL_TEXTURE_2D, mark)
+    GLES20.glUniformMatrix4fv(copyStep["uTurn"], 1, false, at.turn, 0)
+    GLES20.glUniform2f(copyStep["uSpread"], 0f, 0f)
+    GLES20.glEnable(GLES20.GL_BLEND)
+    GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+    copyStep.draw()
+    GLES20.glDisable(GLES20.GL_BLEND)
+  }
+
+  private var spent = 0L
+  private var shown = 0
+  private var dualNow: DualLayout? = null
+
+  /** Dual Video: the camera behind the box, upright and without any look, at most 1080 wide. */
+  private fun paintBehind(from: Input) {
+    val scale = minOf(1f, 1080f / size.width)
+    val w = (size.width * scale).toInt()
+    val h = (size.height * scale).toInt()
+    val target = otherPicture ?: canvas(w, h).also { otherPicture = it }
+    into(target)
+    drawCamera(from, Draw(w, h, plain = true))
+  }
+
+  private fun current(to: Output) {
+    EGL14.eglMakeCurrent(display, to.surface, to.surface, context)
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+  }
+
+  // ---------------------------------------------------------------- the steps
+
+  /**
+   * Runs every step into a stored picture, at most 1080 wide. A 4K one is too slow for 30 pictures a second, so there
+   * only the difference that smoothing makes is taken from here and added to the full camera picture.
+   */
+  private fun paint(from: Input?): Canvas {
+    val scale = minOf(1f, 1080f / size.width)
+    val w = (size.width * scale).toInt()
+    val h = (size.height * scale).toInt()
+    val target = first ?: canvas(w, h).also { first = it }
+    into(target)
+    drawCamera(from, Draw(w, h, alone = true))
+    val soft = second ?: canvas(w, h).also { second = it }
+    into(soft)
+    smoothStep.use()
+    smoothStep.texture(GLES20.GL_TEXTURE_2D, target.texture)
+    GLES20.glUniformMatrix4fv(smoothStep["uTurn"], 1, false, SAME, 0)
+    GLES20.glUniform2f(smoothStep["uTexel"], 1f / w, 1f / h)
+    GLES20.glUniform1f(smoothStep["uStrength"], look.smooth.coerceIn(0f, 1f))
+    GLES20.glUniform1f(smoothStep["uRadius"], (2f + 4f * look.smooth) * w / 400f)
+    smoothStep.draw()
+    return soft
+  }
+
+  /** How to draw the camera once. */
+  private class Draw(
+    val width: Int,
+    val height: Int,
+    /** Places the upright picture on what is drawn: turned for the file, cut to fit for the screen. */
+    val turn: FloatArray = SAME,
+    /** How many drawn pixels the whole picture's long side takes. */
+    val long: Float = height.toFloat(),
+    val soft: Canvas? = null,
+    /** Only the camera as it comes, with no look at all. */
+    val plain: Boolean = false,
+    /** With colours and face shape, but without the box and the person blur. */
+    val alone: Boolean = plain,
+    /** Turn only the camera around, for a front camera that is saved unmirrored. */
+    val flipX: Boolean = false,
+    val flipY: Boolean = false,
+  )
+
+  private fun drawCamera(from: Input?, draw: Draw) {
+    val look = look
+    val step = cameraStep
+    GLES20.glViewport(0, 0, draw.width, draw.height)
+    step.use()
+    // Samplers of different kinds may not share a place, so each has its own, also when it is not used.
+    step.texture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, from?.texture ?: 0)
+    val soft = draw.soft
+    step.extra("uBefore", 1, if (soft != null) first!!.texture else 0)
+    step.extra("uSoft", 2, soft?.texture ?: 0)
+    GLES20.glUniform1i(step["uSmooths"], if (soft != null) 1 else 0)
+    GLES20.glUniformMatrix4fv(step["uTurn"], 1, false, from?.turn ?: SAME, 0)
+    GLES20.glUniformMatrix4fv(step["uPlace"], 1, false, draw.turn, 0)
+    GLES20.glUniform2f(step["uFlip"], if (draw.flipX) -1f else 1f, if (draw.flipY) -1f else 1f)
+
+    // The camera's own picture lies on its side. Cut the middle out when its shape is not the wanted one.
+    val have = if (from == null) 1f else from.size.height.toFloat() / from.size.width
+    val want = if (from == null) 1f else size.width.toFloat() / size.height
+    GLES20.glUniform2f(step["uPart"], minOf(1f, want / have), minOf(1f, have / want))
+
+    // The picture held while the camera is swapped, and the fade to the new one.
+    val now = System.nanoTime()
+    val isHeld = heldSince != 0L && still != null && !draw.plain
+    val stay = if (!isHeld) 0f else if (from == null || fadeSince == 0L) 1f else 1f - ((now - fadeSince).toFloat() / FADE).coerceIn(0f, 1f)
+    GLES20.glUniform1f(step["uStay"], stay)
+    GLES20.glUniform1f(step["uStayBlur"], if (isHeld) ((now - heldSince) / 180e6f).coerceIn(0f, 1f) else 0f)
+    step.extra("uStill", 3, if (isHeld) still!!.texture else 0)
+    step.extra("uStillSoft", 4, if (isHeld) stillSoft!!.texture else 0)
+
+    // Image Background
+    val pair = if (draw.alone) null else dualNow
+    val box = if (draw.alone) null else pair?.box ?: box
+    var long = draw.long
+    GLES20.glUniform1i(step["uBoxed"], if (box == null) 0 else 1)
+    if (box != null) {
+      val halfW = box.width * size.width / 2
+      val halfH = halfW / box.aspect
+      val whole = size.width.toFloat() / size.height
+      val partX = minOf(1f, box.aspect / whole)
+      val partY = minOf(1f, whole / box.aspect)
+      GLES20.glUniform4f(step["uBox"], box.x, 1 - box.y, halfW, halfH)
+      GLES20.glUniform2f(step["uBoxPart"], partX, partY)
+      GLES20.glUniform1f(step["uRound"], halfW * box.round)
+      GLES20.glUniform1f(step["uEdge"], maxOf(1f, size.height / draw.long) * 1.5f)
+      long *= 2 * halfH / size.height / partY
+      if (pair == null) GLES20.glUniform2f(step["uBackPart"], minOf(1f, whole / backShape), minOf(1f, backShape / whole))
+      else GLES20.glUniform2f(step["uBackPart"], 1f, 1f)
+    }
+    if (pair != null) {
+      GLES20.glUniform4f(step["uBackArea"], pair.backX, 1 - pair.backY, pair.backW, pair.backH)
+      GLES20.glUniform1f(step["uBackRound"], pair.backRound)
+    } else {
+      GLES20.glUniform4f(step["uBackArea"], 0.5f, 0.5f, 1f, 1f)
+      GLES20.glUniform1f(step["uBackRound"], -1f)
+    }
+    // A stored picture lies the other way up from a loaded one.
+    GLES20.glUniform1i(step["uBackUp"], if (pair != null) 1 else 0)
+    step.extra("uBack", 5, if (pair != null) otherPicture!!.texture else back)
+
+    // Person blur
+    val blurs = !draw.alone && person > 0f && far != null
+    GLES20.glUniform1f(step["uPerson"], if (blurs) person else 0f)
+    step.extra("uMask", 6, if (blurs) fine!!.texture else 0)
+    step.extra("uFar", 7, if (blurs) far!!.texture else 0)
+
+    // Imported colours
+    val table = if (draw.plain) null else look.lut
+    if (table != null) load(table)
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE8)
+    GLES20.glBindTexture(GLES30.GL_TEXTURE_3D, if (table != null) lutTexture else 0)
+    GLES20.glUniform1i(step["uLut"], 8)
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    GLES20.glUniform1f(step["uLutAmount"], if (table != null) look.lutAmount.coerceIn(0f, 1f) else 0f)
+    if (table != null) {
+      GLES20.glUniform1f(step["uLutSize"], table.size.toFloat())
+      GLES20.glUniform3fv(step["uLutFrom"], 1, table.from, 0)
+      GLES20.glUniform3f(step["uLutScale"], 1 / (table.to[0] - table.from[0]), 1 / (table.to[1] - table.from[1]), 1 / (table.to[2] - table.from[2]))
+    }
+
+    val spread = if (from == null) 0f else spread(maxOf(from.size.width, from.size.height) / long)
+    GLES20.glUniform2f(step["uSpread"], spread / size.width, spread / size.height)
+    val m = if (draw.plain) PLAIN else look.matrix ?: PLAIN
+    GLES20.glUniformMatrix3fv(step["uColour"], 1, false, floatArrayOf(m[0], m[5], m[10], m[1], m[6], m[11], m[2], m[7], m[12]), 0)
+    GLES20.glUniform3f(step["uAdd"], m[4] / 255f, m[9] / 255f, m[14] / 255f)
+    val points = face
+    val shape = look.shape?.takeIf { it.any && !draw.plain }
+    // While a picture is held its face does not move, so the warps stay with it.
+    val warps = if (shape != null && points != null) FaceShape.warps(points, shape) else null
+    GLES20.glUniform1i(step["uWarps"], if (warps == null) 0 else 1)
+    GLES20.glUniform2f(step["uSize"], size.width.toFloat(), size.height.toFloat())
+    if (warps != null) {
+      GLES20.glUniform4fv(step["uCircles"], FaceShape.SLOTS, warps.first, 0)
+      GLES20.glUniform4fv(step["uMoves"], FaceShape.SLOTS, warps.second, 0)
+    }
+    step.draw()
+  }
+
+  /** A 4K picture on a smaller screen skips pixels, which looks like noise. Four samples this far apart average them. */
+  private fun spread(times: Float) = if (times > 1.2f) times / 4 else 0f
+
+  /** `long` is how many drawn pixels the whole picture's long side takes. */
+  private fun copy(from: Canvas, to: Output, turn: FloatArray, long: Float) {
+    GLES20.glViewport(0, 0, to.width, to.height)
+    copyStep.use()
+    copyStep.texture(GLES20.GL_TEXTURE_2D, from.texture)
+    GLES20.glUniformMatrix4fv(copyStep["uTurn"], 1, false, turn, 0)
+    val spread = spread(maxOf(from.width, from.height) / long)
+    GLES20.glUniform2f(copyStep["uSpread"], spread / from.width, spread / from.height)
+    copyStep.draw()
+  }
+
+  /** A round blur, like a lens out of focus. What `keep` marks as a person does not leak into it. */
+  private fun disc(from: Canvas, keep: Canvas?, radius: Float) {
+    discStep.use()
+    discStep.texture(GLES20.GL_TEXTURE_2D, from.texture)
+    discStep.extra("uMask", 1, keep?.texture ?: 0)
+    GLES20.glUniform1i(discStep["uMasked"], if (keep != null) 1 else 0)
+    GLES20.glUniform2f(discStep["uRadius"], radius / from.width, radius / from.height)
+    discStep.draw()
+  }
+
+  // ---------------------------------------------------------------- imported colours and the background picture
+
+  private var lutTexture = 0
+  private var lutLoaded: Lut? = null
+
+  private fun load(table: Lut) {
+    if (lutLoaded === table) return
+    if (lutTexture == 0) lutTexture = IntArray(1).also { GLES20.glGenTextures(1, it, 0) }[0]
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE8)
+    GLES20.glBindTexture(GLES30.GL_TEXTURE_3D, lutTexture)
+    val n = table.size
+    // Half floats, so soft gradients such as a sky do not break into steps.
+    GLES30.glTexImage3D(GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGB16F, n, n, n, 0, GLES30.GL_RGB, GLES20.GL_FLOAT, table.buffer())
+    smoothEdges(GLES30.GL_TEXTURE_3D)
+    GLES20.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES20.GL_CLAMP_TO_EDGE)
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    lutLoaded = table
+  }
+
+  private var back = 0
+  private var backShape = 1f // width divided by height
+
+  /** The picture behind the box. The engine recycles it. */
+  fun setBack(picture: Bitmap) = run {
+    ready()
+    idleNow()
+    if (back == 0) back = IntArray(1).also { GLES20.glGenTextures(1, it, 0) }[0]
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, back)
+    GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, picture, 0)
+    GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+    smoothEdges(GLES20.GL_TEXTURE_2D)
+    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
+    backShape = picture.width.toFloat() / picture.height
+    picture.recycle()
+  }
+
+  // ---------------------------------------------------------------- the person
+
+  private var segmenter: Segmenter? = null
+  private var asked: Canvas? = null // the picture the finder is working on
+  private var seenIn: Canvas? = null // the picture the newest mask was made from
+  private var rough = 0 // the newest mask, as a texture
+  private var mask: FloatArray? = null
+  private var fine: Canvas? = null // the mask pulled onto the edges of the newest picture
+  private var low: Canvas? = null
+  private var far: Canvas? = null // the blurred background
+  private var farRough: Canvas? = null
+  private var person = 0f // 0 to 1: fades the blur in and out as a person comes and goes
+  private var wasPerson: Boolean? = null
+  private var hasPerson = false
+  private var searching = false
+  private var maskCount = 0
+  private var maskTime = 0L
+
+  /** Finds the person in the newest picture and prepares the blurred background. */
+  private fun lookForPerson(from: Input) {
+    if (!searching) askForPerson(from)
+    val goal = if (mask != null && hasPerson && (blur ?: 0f) > 0f) 1f else 0f
+    person = if (goal > person) minOf(goal, person + 0.15f) else maxOf(goal, person - 0.15f)
+    if (person == 0f || mask == null) {
+      if (mask == null) person = 0f
+      return
+    }
+    // The mask is small and one or two pictures old. Points of the new picture take the mask of nearby points with
+    // the same colour in the old one, which puts the outline back on the real edge.
+    val edge = fine ?: canvas(size.width / 2, size.height / 2).also { fine = it }
+    into(edge)
+    maskStep.use()
+    maskStep.texture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, from.texture)
+    maskStep.extra("uMask", 1, rough)
+    maskStep.extra("uGuide", 2, seenIn!!.texture)
+    GLES20.glUniformMatrix4fv(maskStep["uTurn"], 1, false, from.turn, 0)
+    val have = from.size.height.toFloat() / from.size.width
+    val want = size.width.toFloat() / size.height
+    GLES20.glUniform2f(maskStep["uPart"], minOf(1f, want / have), minOf(1f, have / want))
+    GLES20.glUniform2f(maskStep["uTexel"], 1f / seenIn!!.width, 1f / seenIn!!.height)
+    maskStep.draw()
+
+    val w = size.width / 3
+    val h = size.height / 3
+    val little = low ?: canvas(w, h).also { low = it }
+    into(little)
+    drawCamera(from, Draw(w, h, plain = true))
+    val amount = blur ?: 0f
+    val firstPass = farRough ?: canvas(w, h).also { farRough = it }
+    into(firstPass)
+    disc(little, edge, maxOf(1.5f, w * (0.004f + 0.036f * amount)))
+    // A second, small one takes away the dots of the first.
+    val done = far ?: canvas(w, h).also { far = it }
+    into(done)
+    disc(firstPass, null, maxOf(1f, w * 0.006f * amount))
+  }
+
+  private fun askForPerson(from: Input) {
+    val w = 256
+    val h = (256 * size.height / size.width) / 2 * 2
+    val target = asked ?: canvas(w, h)
+    asked = null
+    into(target)
+    drawCamera(from, Draw(w, h, plain = true))
+    val began = System.nanoTime()
+    val picture = read(target)
+    val finder = segmenter ?: Portrait.liveSegmenter().also { segmenter = it }
+    searching = true
+    val epoch = from
+    finder.process(InputImage.fromBitmap(picture, 0)).addOnCompleteListener { task ->
+      val result = if (task.isSuccessful) task.result else null // asking a failed task for its result throws
+      val values = result?.let { FloatArray(it.width * it.height).also { all -> it.buffer.rewind(); it.buffer.asFloatBuffer().get(all) } }
+      val across = result?.width ?: 0
+      val down = result?.height ?: 0
+      picture.recycle()
+      handler.post {
+        searching = false
+        if (stopped) return@post
+        if (values == null || input !== epoch) {
+          asked = target
+          return@post
+        }
+        try {
+          idleNow()
+          take(values, across, down)
+          asked = seenIn
+          seenIn = target
+          maskTime += System.nanoTime() - began
+          if (++maskCount % 60 == 0) {
+            Log.i(TAG, "each mask took ${maskTime / 60_000_000} ms")
+            maskTime = 0
+          }
+        } catch (e: Exception) {
+          onError(e)
+        }
+      }
+    }
+  }
+
+  private fun take(new: FloatArray, across: Int, down: Int) {
+    val old = mask
+    var sum = 0f
+    val bytes = ByteBuffer.allocateDirect(new.size)
+    for (i in new.indices) {
+      // Small changes are noise and are softened. Large ones are movement and count at once.
+      if (old != null && old.size == new.size) {
+        val change = new[i] - old[i]
+        new[i] = old[i] + change * minOf(1f, 0.35f + 2f * abs(change))
+      }
+      sum += new[i]
+      bytes.put((new[i] * 255).roundToInt().coerceIn(0, 255).toByte())
+    }
+    bytes.position(0)
+    if (rough == 0) rough = IntArray(1).also { GLES20.glGenTextures(1, it, 0) }[0]
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, rough)
+    GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_R8, across, down, 0, GLES30.GL_RED, GLES20.GL_UNSIGNED_BYTE, bytes)
+    GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4)
+    smoothEdges(GLES20.GL_TEXTURE_2D)
+    mask = new
+    // Two limits, so somebody at the edge of the picture does not switch the blur on and off.
+    val share = sum / new.size
+    hasPerson = share > if (hasPerson) 0.02f else 0.035f
+    if (hasPerson != wasPerson) {
+      wasPerson = hasPerson
+      onPerson(hasPerson)
+    }
+  }
+
+  /** The picture on a canvas as a normal upright bitmap. */
+  private fun read(from: Canvas): Bitmap {
+    val pixels = ByteBuffer.allocateDirect(from.width * from.height * 4).order(ByteOrder.nativeOrder())
+    GLES20.glReadPixels(0, 0, from.width, from.height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+    val upsideDown = Bitmap.createBitmap(from.width, from.height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(pixels) }
+    return Bitmap.createBitmap(upsideDown, 0, 0, from.width, from.height, Matrix().apply { postScale(1f, -1f) }, false).also { upsideDown.recycle() }
+  }
+
+  // ---------------------------------------------------------------- faces
+
+  private var face: Array<PointF>? = null // in finished-picture pixels, y going up as OpenGL counts
+  private var faceSeen = 0L
+  private var faceAsked = 0L
+  private var finding = false
+
+  /** About 12 times a second a small copy goes to the face finder. The answer moves the warps a moment later. */
+  private fun lookForFace(from: Input) {
+    val now = SystemClock.uptimeMillis()
+    if (finding || now - faceAsked < 80) return
+    faceAsked = now
+    val scale = 480f / size.height
+    val w = (size.width * scale).toInt()
+    val h = 480
+    val target = small ?: canvas(w, h).also { small = it }
+    into(target)
+    drawCamera(from, Draw(w, h, plain = true)) // unchanged, or the finder would chase its own warps
+    val picture = read(target)
+    finding = true
+    FaceShape.detectAsync(picture) { found ->
+      picture.recycle()
+      run {
+        finding = false
+        val seen = SystemClock.uptimeMillis()
+        if (found != null) {
+          found.forEach { it.set(it.x / scale, (h - it.y) / scale) }
+          val old = face
+          face = if (old == null) found else Array(found.size) { i ->
+            PointF(old[i].x + (found[i].x - old[i].x) * 0.6f, old[i].y + (found[i].y - old[i].y) * 0.6f)
+          }
+          faceSeen = seen
+        } else if (seen - faceSeen > 500) face = null
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- turning pictures
+
+  /** The file lies on its side and carries a note how to turn it, as phones do. `held` is how the phone was held. */
+  private fun fileTurn(held: Int, unmirror: Boolean): FloatArray {
+    // u = y, v = 1 - x
+    val m = floatArrayOf(0f, -1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 1f)
+    if (!unmirror) return m
+    // Swap left and right as the viewer sees them, which is up and down of the screen when the phone lies on its side.
+    val row = if (held % 180 == 0) 0 else 1
+    for (col in 0..3) m[col * 4 + row] = -m[col * 4 + row]
+    m[12 + row] += 1f
+    return m
+  }
+
+  /** Keeps only the middle part that the file's shape has. */
+  private fun cut(m: FloatArray): FloatArray {
+    for (col in 0..3) {
+      m[col * 4] *= cutX
+      m[col * 4 + 1] *= cutY
+    }
+    m[12] += (1 - cutX) / 2
+    m[13] += (1 - cutY) / 2
+    return m
+  }
+
+  /** Fills the screen and cuts off what does not fit. */
+  private fun fill(to: Output): FloatArray {
+    val have = size.width.toFloat() / size.height
+    val want = to.width.toFloat() / to.height
+    val x = minOf(1f, want / have)
+    val y = minOf(1f, have / want)
+    return floatArrayOf(x, 0f, 0f, 0f, 0f, y, 0f, 0f, 0f, 0f, 1f, 0f, (1 - x) / 2, (1 - y) / 2, 0f, 1f)
+  }
+
+  // ---------------------------------------------------------------- OpenGL
+
+  private fun ready() {
+    if (display != EGL14.EGL_NO_DISPLAY) return
+    val d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    check(EGL14.eglInitialize(d, version, 0, version, 1)) { "No EGL" }
+    val found = arrayOfNulls<EGLConfig>(1)
+    val count = IntArray(1)
+    EGL14.eglChooseConfig(
+      d,
+      intArrayOf(
+        EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+        EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+        EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+        EGLExt.EGL_RECORDABLE_ANDROID, 1, EGL14.EGL_NONE,
+      ),
+      0, found, 0, 1, count, 0,
+    )
+    check(count[0] > 0) { "No recordable EGL config" }
+    config = found[0]
+    context = EGL14.eglCreateContext(d, config, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+    check(context != EGL14.EGL_NO_CONTEXT) { "No OpenGL ES 3" }
+    idle = EGL14.eglCreatePbufferSurface(d, config, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+    display = d
+    idleNow()
+    cameraStep = Program(CAMERA)
+    smoothStep = Program(SMOOTH)
+    copyStep = Program(COPY)
+    maskStep = Program(MASK)
+    discStep = Program(DISC)
+  }
+
+  /** The context needs some surface to be current, also when there is no screen or file to draw on. */
+  private fun idleNow() {
+    check(EGL14.eglMakeCurrent(display, idle, idle, context)) { "OpenGL is gone (${EGL14.eglGetError()})" }
+  }
+
+  private fun window(surface: Any): EGLSurface {
+    val made = EGL14.eglCreateWindowSurface(display, config, surface, intArrayOf(EGL14.EGL_NONE), 0)
+    check(made != null && made != EGL14.EGL_NO_SURFACE) { "No drawing surface (${EGL14.eglGetError()})" }
+    return made
+  }
+
+  private fun dropScreen() {
+    val old = screen ?: return
+    screen = null
+    idleNow()
+    EGL14.eglDestroySurface(display, old.surface)
+  }
+
+  private fun dropCanvases() {
+    if (display == EGL14.EGL_NO_DISPLAY) return
+    idleNow()
+    for (c in listOfNotNull(first, second, small, still, stillSmall, stillSoft, asked, seenIn, fine, low, far, farRough, otherPicture)) {
+      GLES20.glDeleteFramebuffers(1, intArrayOf(c.frame), 0)
+      GLES20.glDeleteTextures(1, intArrayOf(c.texture), 0)
+    }
+    first = null
+    otherPicture = null
+    second = null
+    small = null
+    still = null
+    stillSmall = null
+    stillSoft = null
+    asked = null
+    seenIn = null
+    fine = null
+    low = null
+    far = null
+    farRough = null
+    mask = null
+    person = 0f
+    heldSince = 0L
+    fadeSince = 0L
+    face = null
+  }
+
+  private fun canvas(width: Int, height: Int): Canvas {
+    val ids = IntArray(2)
+    GLES20.glGenTextures(1, ids, 0)
+    GLES20.glGenFramebuffers(1, ids, 1)
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
+    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+    smoothEdges(GLES20.GL_TEXTURE_2D)
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, ids[1])
+    GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, ids[0], 0)
+    check(GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE) { "No room for a ${width}x$height picture" }
+    return Canvas(ids[0], ids[1], width, height)
+  }
+
+  private fun into(target: Canvas) {
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target.frame)
+    GLES20.glViewport(0, 0, target.width, target.height)
+  }
+
+  private fun smoothEdges(kind: Int) {
+    GLES20.glTexParameteri(kind, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+    GLES20.glTexParameteri(kind, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+    GLES20.glTexParameteri(kind, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+    GLES20.glTexParameteri(kind, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+  }
+
+  /** A shader pair that draws one full picture. */
+  private class Program(fragment: String) {
+    private val id = GLES20.glCreateProgram()
+    private val places = HashMap<String, Int>()
+    private val corner: Int
+    private val quad = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer()
+      .apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)).position(0) }
+
+    init {
+      GLES20.glAttachShader(id, compile(GLES20.GL_VERTEX_SHADER, VERTEX))
+      GLES20.glAttachShader(id, compile(GLES20.GL_FRAGMENT_SHADER, fragment))
+      GLES20.glLinkProgram(id)
+      val ok = IntArray(1)
+      GLES20.glGetProgramiv(id, GLES20.GL_LINK_STATUS, ok, 0)
+      check(ok[0] != 0) { "Shader link failed: ${GLES20.glGetProgramInfoLog(id)}" }
+      corner = GLES20.glGetAttribLocation(id, "aCorner")
+    }
+
+    operator fun get(name: String) = places.getOrPut(name) { GLES20.glGetUniformLocation(id, name) }
+
+    fun use() = GLES20.glUseProgram(id)
+
+    fun texture(kind: Int, texture: Int) {
+      GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+      GLES20.glBindTexture(kind, texture)
+      GLES20.glUniform1i(this["uPicture"], 0)
+    }
+
+    fun extra(name: String, place: Int, texture: Int) {
+      GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + place)
+      GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+      GLES20.glUniform1i(this[name], place)
+      GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    }
+
+    fun draw() {
+      GLES20.glEnableVertexAttribArray(corner)
+      GLES20.glVertexAttribPointer(corner, 2, GLES20.GL_FLOAT, false, 0, quad)
+      GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+    }
+
+    private fun compile(type: Int, source: String): Int {
+      val shader = GLES20.glCreateShader(type)
+      GLES20.glShaderSource(shader, source)
+      GLES20.glCompileShader(shader)
+      val ok = IntArray(1)
+      GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, ok, 0)
+      check(ok[0] != 0) { "Shader failed: ${GLES20.glGetShaderInfoLog(shader)}" }
+      return shader
+    }
+  }
+
+  private companion object {
+    const val TAG = "VideoEngine"
+    val SAME = FloatArray(16) { if (it % 5 == 0) 1f else 0f }
+    val PLAIN = FloatArray(20) { if (it % 6 == 0) 1f else 0f }
+
+    /** How long the held picture takes to fade into the new camera, in nanoseconds. */
+    const val FADE = 260_000_000L
+    /** Logs how long each picture takes. */
+    const val TIMING = false
+
+    const val VERTEX = """#version 300 es
+      in vec2 aCorner;
+      out vec2 vAt;
+      void main() {
+        gl_Position = vec4(aCorner, 0.0, 1.0);
+        vAt = aCorner * 0.5 + 0.5;
+      }
+    """
+
+    /**
+     * Draws the finished picture in one go. In order: where this point is in the camera picture (box, face warps), the
+     * camera or the held picture there, the blurred background, imported colours, the colour matrix, skin smoothing,
+     * and last the picture behind the box.
+     */
+    const val CAMERA = """#version 300 es
+      #extension GL_OES_EGL_image_external_essl3 : require
+      precision highp float;
+      precision highp sampler3D;
+      uniform samplerExternalOES uPicture;
+      uniform sampler2D uBefore;
+      uniform sampler2D uSoft;
+      uniform sampler2D uStill;
+      uniform sampler2D uStillSoft;
+      uniform sampler2D uBack;
+      uniform sampler2D uMask;
+      uniform sampler2D uFar;
+      uniform sampler3D uLut;
+      uniform int uSmooths;
+      uniform mat4 uTurn;
+      uniform mat4 uPlace;
+      uniform vec2 uFlip;
+      uniform vec2 uSpread;
+      uniform vec2 uPart;
+      uniform float uStay;
+      uniform float uStayBlur;
+      uniform int uBoxed;
+      uniform vec4 uBox;
+      uniform vec2 uBoxPart;
+      uniform float uRound;
+      uniform float uEdge;
+      uniform vec2 uBackPart;
+      uniform vec4 uBackArea;
+      uniform float uBackRound;
+      uniform int uBackUp;
+      uniform float uPerson;
+      uniform float uLutAmount;
+      uniform float uLutSize;
+      uniform vec3 uLutFrom;
+      uniform vec3 uLutScale;
+      uniform mat3 uColour;
+      uniform vec3 uAdd;
+      uniform int uWarps;
+      uniform vec2 uSize;
+      uniform vec4 uCircles[10];
+      uniform vec4 uMoves[10];
+      in vec2 vAt;
+      out vec4 result;
+
+      vec3 camera(vec2 at) {
+        at = (at - 0.5) * uPart + 0.5;
+        return texture(uPicture, (uTurn * vec4(at, 0.0, 1.0)).xy).rgb;
+      }
+
+      void main() {
+        vec2 place = (uPlace * vec4(vAt, 0.0, 1.0)).xy;
+        vec2 whole = place; // in the camera picture, before the face warps
+        float inside = 1.0;
+        vec3 behind = vec3(0.0);
+        if (uBoxed == 1) {
+          vec2 p = (place - uBox.xy) * uSize;
+          vec2 q = abs(p) - uBox.zw + uRound;
+          float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRound;
+          inside = clamp(0.5 - d / uEdge, 0.0, 1.0);
+          // The picture behind fills its area, cut to fit like the box.
+          vec2 rel = (place - uBackArea.xy) / uBackArea.zw;
+          vec2 b = rel * (uBackArea.zw / max(uBackArea.z, uBackArea.w)) * uBackPart + 0.5;
+          behind = texture(uBack, vec2(b.x, uBackUp == 1 ? b.y : 1.0 - b.y)).rgb;
+          if (uBackRound >= 0.0) {
+            vec2 pb = (place - uBackArea.xy) * uSize;
+            vec2 qb = abs(pb) - uBackArea.zw * uSize * 0.5 + uBackRound;
+            float db = length(max(qb, 0.0)) + min(max(qb.x, qb.y), 0.0) - uBackRound;
+            behind *= clamp(0.5 - db / uEdge, 0.0, 1.0);
+          }
+          if (inside <= 0.0) { result = vec4(behind, 1.0); return; }
+          whole = p / (2.0 * uBox.zw) * uBoxPart + 0.5;
+        }
+        whole = (whole - 0.5) * uFlip + 0.5;
+        vec2 at = whole;
+        if (uWarps == 1) {
+          vec2 p = at * uSize;
+          vec2 off = vec2(0.0);
+          for (int i = 0; i < 10; i++) {
+            vec4 c = uCircles[i];
+            if (c.z > 0.0) {
+              vec2 d = p - c.xy;
+              float w = max(0.0, 1.0 - dot(d, d) / (c.z * c.z));
+              w *= w;
+              off += uMoves[i].xy * w + d * uMoves[i].z * w;
+            }
+          }
+          at = (p - off) / uSize;
+        }
+        vec3 rgb = vec3(0.0);
+        if (uStay < 1.0) {
+          if (uSpread.x == 0.0) rgb = camera(at);
+          else {
+            vec2 other = vec2(uSpread.x, -uSpread.y);
+            rgb = 0.25 * (camera(at + uSpread) + camera(at - uSpread) + camera(at + other) + camera(at - other));
+          }
+        }
+        float near = 1.0;
+        if (uPerson > 0.0) {
+          near = mix(1.0, texture(uMask, at).r, uPerson);
+          rgb = mix(texture(uFar, at).rgb, rgb, near);
+        }
+        if (uStay > 0.0) rgb = mix(rgb, mix(texture(uStill, at).rgb, texture(uStillSoft, at).rgb, uStayBlur), uStay);
+        if (uLutAmount > 0.0) {
+          vec3 c = clamp((rgb - uLutFrom) * uLutScale, 0.0, 1.0);
+          rgb = mix(rgb, texture(uLut, (c * (uLutSize - 1.0) + 0.5) / uLutSize).rgb, uLutAmount);
+        }
+        rgb = clamp(uColour * rgb + uAdd, 0.0, 1.0);
+        if (uSmooths == 1) rgb = clamp(rgb + (texture(uSoft, whole).rgb - texture(uBefore, whole).rgb) * near, 0.0, 1.0);
+        result = vec4(mix(behind, rgb, inside), 1.0);
+      }
+    """
+
+    /** Pulls the small person mask onto the edges of the newest picture. */
+    const val MASK = """#version 300 es
+      #extension GL_OES_EGL_image_external_essl3 : require
+      precision highp float;
+      uniform samplerExternalOES uPicture;
+      uniform sampler2D uMask;
+      uniform sampler2D uGuide;
+      uniform mat4 uTurn;
+      uniform vec2 uPart;
+      uniform vec2 uTexel;
+      in vec2 vAt;
+      out vec4 result;
+      void main() {
+        vec2 at = (vAt - 0.5) * uPart + 0.5;
+        vec3 here = texture(uPicture, (uTurn * vec4(at, 0.0, 1.0)).xy).rgb;
+        float sum = 0.0;
+        float total = 0.0;
+        for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+          vec2 q = vAt + vec2(x, y) * uTexel * 1.6;
+          vec3 d = texture(uGuide, q).rgb - here;
+          float w = exp(-dot(d, d) * 40.0 - float(x * x + y * y) * 0.18) + 1e-5;
+          sum += w * texture(uMask, vec2(q.x, 1.0 - q.y)).r;
+          total += w;
+        }
+        result = vec4(vec3(smoothstep(0.25, 0.75, sum / total)), 1.0);
+      }
+    """
+
+    /** 40 points spread evenly over a disc. Bright ones count more, as they do through a real lens. */
+    const val DISC = """#version 300 es
+      precision highp float;
+      uniform sampler2D uPicture;
+      uniform sampler2D uMask;
+      uniform int uMasked;
+      uniform vec2 uRadius;
+      in vec2 vAt;
+      out vec4 result;
+      void main() {
+        vec3 sum = vec3(0.0);
+        float total = 0.0;
+        for (int i = 0; i < 40; i++) {
+          float a = float(i) * 2.39996;
+          vec2 q = vAt + vec2(cos(a), sin(a)) * sqrt((float(i) + 0.5) / 40.0) * uRadius;
+          float w = 1.0;
+          if (uMasked == 1) { w = 1.0 - texture(uMask, q).r; w = w * w + 0.002; }
+          vec3 c = texture(uPicture, q).rgb;
+          sum += c * c * c * w;
+          total += w;
+        }
+        result = vec4(pow(sum / total, vec3(1.0 / 3.0)), 1.0);
+      }
+    """
+
+    const val COPY = """#version 300 es
+      precision highp float;
+      uniform sampler2D uPicture;
+      uniform mat4 uTurn;
+      uniform vec2 uSpread;
+      in vec2 vAt;
+      out vec4 result;
+      void main() {
+        vec2 at = (uTurn * vec4(vAt, 0.0, 1.0)).xy;
+        if (uSpread.x == 0.0) { result = texture(uPicture, at); return; }
+        vec2 other = vec2(uSpread.x, -uSpread.y);
+        result = 0.25 * (texture(uPicture, at + uSpread) + texture(uPicture, at - uSpread)
+                       + texture(uPicture, at + other) + texture(uPicture, at - other));
+      }
+    """
+
+    /** The same skin-only blur as Beauty and SmoothVideo. */
+    const val SMOOTH = """#version 300 es
+      precision highp float;
+      uniform sampler2D uPicture;
+      uniform mat4 uTurn;
+      uniform vec2 uTexel;
+      uniform float uStrength;
+      uniform float uRadius;
+      in vec2 vAt;
+      out vec4 result;
+
+      void main() {
+        vec2 at = (uTurn * vec4(vAt, 0.0, 1.0)).xy;
+        vec3 rgb = texture(uPicture, at).rgb;
+        float cb = 0.5 - 0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b;
+        float cr = 0.5 + 0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b;
+        float skin = (1.0 - smoothstep(0.0, 0.05, abs(cr - 0.60) - 0.08))
+                   * (1.0 - smoothstep(0.0, 0.05, abs(cb - 0.40) - 0.10));
+        if (skin < 0.01) { result = vec4(rgb, 1.0); return; }
+        vec3 sum = rgb;
+        float total = 1.0;
+        for (int i = 0; i < 12; i++) {
+          float a = float(i) * 0.5236;
+          vec2 dir = vec2(cos(a), sin(a)) * uRadius * uTexel;
+          for (int j = 1; j <= 2; j++) {
+            vec3 s = texture(uPicture, at + dir * (float(j) * 0.5)).rgb;
+            vec3 d = s - rgb;
+            float w = exp(-dot(d, d) * 60.0);
+            sum += s * w;
+            total += w;
+          }
+        }
+        result = vec4(mix(rgb, sum / total, uStrength * skin), 1.0);
+      }
+    """
+  }
+}

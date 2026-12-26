@@ -1,0 +1,54 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings mock</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#2a2a2d;color:#fff;font:15px system-ui,sans-serif;display:flex;justify-content:center;padding:20px}
+.phone{width:390px;max-width:100%;height:820px;background:#000;border-radius:36px;overflow:hidden;position:relative;display:flex;flex-direction:column}
+header{display:flex;gap:18px;align-items:center;padding:26px 18px 12px;font-size:22px;font-weight:600}
+button{font:inherit;color:inherit;background:none;border:0;text-align:left;cursor:pointer}button:focus-visible{outline:2px solid #FF9500;outline-offset:-2px}
+.tabs{display:flex;margin:0 16px;background:#1C1C1E;border-radius:14px;padding:4px}.tabs button{flex:1;text-align:center;padding:10px;border-radius:11px;color:#ffffffa0}
+.tabs [aria-selected=true]{background:#FF9500;color:#000;font-weight:600}
+.list{overflow:auto;flex:1;padding-bottom:30px}h2{color:#FF9500;font-size:12px;letter-spacing:1px;margin:18px 22px 8px}
+.card{background:#1C1C1E;border-radius:18px;margin:0 16px;overflow:hidden}.row{display:flex;width:100%;align-items:center;gap:12px;min-height:56px;padding:8px 16px;border-bottom:1px solid #ffffff1a}.row:last-child{border:0}
+.t{flex:1}.h{display:block;color:#ffffff90;font-size:12px;margin-top:2px}.v{color:#ffffffa0;font-size:14px;max-width:45%;text-align:right}
+.new{font-size:10px;color:#FF9500;border:1px solid #FF9500;border-radius:6px;padding:0 4px;margin-left:6px}
+.sw{width:44px;height:26px;border-radius:13px;background:#3A3A3C;position:relative;flex:none}.sw:after{content:"";position:absolute;width:20px;height:20px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.15s}.on .sw{background:#FF9500}.on .sw:after{left:21px}
+.page{position:absolute;inset:0;background:#000;overflow:auto}.page p{color:#ffffffa0;margin:0 18px 14px}.pick{border-left:3px solid transparent}.pick.sel{border-color:#FF9500}.pick.sel .v{color:#FF9500}
+</style></head><body><div class="phone"><header>← Settings</header><div class="tabs" role="tablist"></div><div class="list"></div><div class="page" hidden></div></div>
+<script>
+// L: title, value, hint, new, options [name,hint], page text. S: title, on, hint, new
+const L=(t,v,h,n,o,d)=>({t,v,h,n,o,d}),S=(t,on,h,n)=>({t,sw:1,on,h,n});
+const D={Photo:[["PICTURE",[
+L("Photo Resolution","12MP","",0,[["12MP","4080 × 3060"],["8MP",""],["3MP",""]]),
+L("Aspect Ratio","4:3","Only for photos",1,[["4:3",""],["16:9",""],["1:1","Square"],["Full","Whole screen"]]),
+L("Photo Format","JPEG","",1,[["JPEG","Opens everywhere"],["HEIC","About half the size; some older apps cannot open it"]]),
+L("Photo Quality","High","",0,[["High","Sharpest, biggest files"],["Standard","Smaller files"],["Low","Smallest files"]]),
+S("HDR",0,"Joins 3 photos for bright skies and dark shadows. Hold still"),L("Default Filter","Original","",0,[["Original",""],["Vivid",""],["Mono",""]])]],
+["TAKING THE PHOTO",[L("Default Timer","Off","",0,[["Off",""],["3s",""],["5s",""],["10s",""]]),S("Tap Screen to Shoot",0),S("Continuous Autofocus",1),S("Shutter Sound",1),S("Screen Flash on Capture",1,"White blink when a photo is taken")]]],
+Video:[["PICTURE",[
+L("Video Resolution","4K","",0,[["4K","Sharpest, biggest files"],["1080p","Good for most uses"],["720p","Smallest files"]]),
+L("Frame Rate","30 fps","",1,[["30 fps","Smooth, the usual choice"],["24 fps","Film look"],["20 fps","Brighter in the dark"]],"Only rates this phone's camera supports are shown."),
+L("Aspect Ratio","16:9","Only for videos",1,[["16:9","YouTube, Reels, Shorts"],["4:3","Classic"],["1:1","Square"]]),
+L("Video Format","H.264","",1,[["H.264","Plays everywhere"],["H.265","Smaller files at the same quality"]]),
+L("Video Quality","High","About 300 MB per minute (example)",1,[["High","Best detail"],["Standard","About 60% of the size"],["Space Saver","About 35% of the size"]]),
+L("Stabilization","Not supported","This phone's camera does not offer it",0,[["Off",""]])]],
+["SOUND",[S("Record Audio",1),
+L("Microphone","Automatic","3 microphones found",1,[["Automatic","The phone decides"],["Phone microphone","Built in"],["USB microphone","Example: Rode Wireless GO"],["Bluetooth headset","Call quality, less clear"]],"The list changes when you plug in or remove a microphone. If the chosen one is missing, the phone's own is used."),
+L("Mic Volume","Normal","",1,[["Low","For concerts and loud places"],["Normal",""],["High","For quiet voices"]]),S("Noise Reduction",0,"Less wind and background hum",1),S("Stereo Sound",1,"",1)]],
+["RECORDING",[L("Stop Recording After","Off","",1,[["Off",""],["15s",""],["30s",""],["60s",""],["3 min",""],["10 min",""]]),S("Keep Screen Awake",1,"While recording",1)]]],
+Common:[["CAMERA SCREEN",[L("Camera Layout","Classic"),L("Top Buttons","4 buttons","Flash, Resolution, Ratio, Settings"),L("Customize Modes","","Night, Portrait, Photo, Video, Pro"),L("Grid","3x3","",0,[["Off",""],["3x3",""],["4x4",""],["Golden",""]]),S("Level Line",0,"Turns green when the phone is straight",1),L("Focus Mark Shape","Circle"),L("Focus Mark Colour","Yellow")]],
+["CONTROLS",[L("Volume Buttons","Shutter","",1,[["Shutter","Take a photo, start or stop a video"],["Zoom","Up zooms in, down zooms out"],["Normal Volume",""]]),S("Vibration Feedback",1),S("Remember Last Mode",1),L("Default Mode","Photo","Used when Remember Last Mode is off")]],
+["SAVED FILES",[S("Mirror Front Camera",1,"Saves selfies the way the preview shows them"),S("Watermark",0,"Put into every photo and video"),S("Location Tag",0,"Anyone you send the file to can see the place"),S("Save to Gallery",1),{t:"Storage Left",v:"About 9,200 photos",h:"or 2 h 40 min of video (example)",n:1,info:1}]],
+["APP",[L("Permissions",""),L("App Theme","Dark"),L("Theme Colour","Blue"),L("Reset to Defaults",""),L("About","v1.0.0")]]]};
+let cur="Photo";const q=s=>document.querySelector(s),list=q(".list"),page=q(".page");
+const el=(c,h)=>{const b=document.createElement("button");b.className=c;b.innerHTML=h;return b};
+function draw(){q(".tabs").replaceChildren(...Object.keys(D).map(k=>{const b=el("",k);b.role="tab";b.ariaSelected=k===cur;b.onclick=()=>{cur=k;draw();list.scrollTop=0};return b}));
+const y=list.scrollTop;list.replaceChildren();const audio=D.Video[1][1][0].on;
+for(const[n,rows]of D[cur]){const h=document.createElement("h2");h.textContent=n;const c=document.createElement("div");c.className="card";
+for(const r of rows){if(n==="SOUND"&&!audio&&r.t!=="Record Audio")continue;
+const b=el("row"+(r.on?" on":""),`<span class="t">${r.t}${r.n?'<span class="new">NEW</span>':""}${r.h?`<span class="h">${r.h}</span>`:""}</span>`+(r.sw?'<span class="sw"></span>':`<span class="v">${r.v}${r.info?"":" ›"}</span>`));
+if(r.sw){b.role="switch";b.ariaChecked=!!r.on;b.onclick=()=>{r.on=!r.on;draw()}}else if(r.o)b.onclick=()=>open_(r);c.append(b)}
+list.append(h,c)}list.scrollTop=y}
+function open_(r){page.hidden=false;page.replaceChildren();const h=document.createElement("header"),b=el("","← "+r.t);b.onclick=()=>{page.hidden=true;draw()};h.append(b);page.append(h);
+if(r.d){const p=document.createElement("p");p.textContent=r.d;page.append(p)}const c=document.createElement("div");c.className="card";
+for(const[n,x]of r.o){const o=el("row pick"+(n===r.v?" sel":""),`<span class="t">${n}${x?`<span class="h">${x}</span>`:""}</span><span class="v">${n===r.v?"✓":""}</span>`);o.onclick=()=>{r.v=n;open_(r)};c.append(o)}page.append(c)}
+draw();
+</script></body></html>

@@ -1,0 +1,101 @@
+import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, useColorScheme, View } from 'react-native';
+import { Appbar, PaperProvider } from 'react-native-paper';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+import { LaunchSplash } from './src/components/LaunchSplash';
+import { PaperIcon } from './src/components/PaperIcon';
+import { useAppPermissions } from './src/features/permissions/useAppPermissions';
+import { CameraScreen } from './src/features/camera/CameraScreen';
+import { CameraSettingsScreen } from './src/features/settings/SettingsScreen';
+import { GalleryScreen } from './src/features/gallery/GalleryScreen';
+import { CameraSettingsProvider } from './src/features/settings/CameraSettings';
+import { PermissionsScreen } from './src/features/permissions/PermissionsScreen';
+import type { ThemeMode } from './src/features/theme/ThemeScreen';
+import { createTheme, SEED_COLORS } from './src/theme/createTheme';
+
+const ROUTES = [
+  { key: 'camera', title: 'Camera', focusedIcon: 'camera', unfocusedIcon: 'camera-outline' },
+  { key: 'theme', title: 'Theme', focusedIcon: 'palette', unfocusedIcon: 'palette-outline' },
+  { key: 'gallery', title: 'Gallery', focusedIcon: 'image', unfocusedIcon: 'image-outline' },
+];
+
+// Keep the native logo splash up until the animated copy of it is on screen.
+void SplashScreen.preventAutoHideAsync();
+
+// Paper draws its own icons (back arrow, check marks) through the same animated Lucide set.
+const paperSettings = { icon: PaperIcon };
+
+export default function App() {
+  const systemScheme = useColorScheme();
+  const [mode, setMode] = useState<ThemeMode>('dark');
+  const [seed, setSeed] = useState<string>(SEED_COLORS[0].hex);
+  const [index, setIndex] = useState(0);
+  // The camera starts behind the logo animation and is ready when the animation ends.
+  const [splashDone, setSplashDone] = useState(false);
+  const permissions = useAppPermissions();
+  // The camera opens straight away. The permissions page opens only when asked for from the camera or settings.
+  const [showPermissions, setShowPermissions] = useState(false);
+  // First launch: ask for every permission once with the system pop-ups, on top of the camera.
+  const askedOnStart = useRef(false);
+  useEffect(() => {
+    if (!splashDone || askedOnStart.current || permissions.isLoading || !permissions.hasUnasked) return;
+    askedOnStart.current = true;
+    void permissions.requestAll();
+  }, [splashDone, permissions.isLoading, permissions.hasUnasked, permissions.requestAll]);
+
+  const isDark = mode === 'system' ? systemScheme === 'dark' : mode === 'dark';
+  const theme = useMemo(() => createTheme(seed, isDark), [seed, isDark]);
+  const isCamera = ROUTES[index].key === 'camera';
+
+  return (
+    <SafeAreaProvider>
+      <CameraSettingsProvider>
+      <PaperProvider theme={theme} settings={paperSettings}>
+        <StatusBar hidden style="light" /* full screen: a swipe from the top still shows it for a moment */ />
+        <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
+          {showPermissions ? (
+            <>
+              <Appbar.Header>
+                <Appbar.Content title="Permissions" />
+              </Appbar.Header>
+              <PermissionsScreen
+                items={permissions.items}
+                onRequestAll={permissions.requestAll}
+                onDone={() => setShowPermissions(false)}
+              />
+            </>
+          ) : (
+            isCamera ? (
+            <CameraScreen
+              permissions={permissions.byKey}
+              onOpenPermissions={() => setShowPermissions(true)}
+              onOpenSettings={() => setIndex(1)}
+              onOpenGallery={() => setIndex(2)}
+            />
+          ) : ROUTES[index].key === 'gallery' ? (
+            <GalleryScreen onBack={() => setIndex(0)} />
+          ) : (
+            <CameraSettingsScreen
+              onBack={() => setIndex(0)}
+              onOpenPermissions={() => setShowPermissions(true)}
+              themeMode={mode}
+              onThemeModeChange={setMode}
+              seed={seed}
+              onSeedChange={setSeed}
+            />
+          )
+          )}
+          {!splashDone && <LaunchSplash onDone={() => setSplashDone(true)} />}
+        </View>
+      </PaperProvider>
+      </CameraSettingsProvider>
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+});

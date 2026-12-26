@@ -1,0 +1,2 @@
+# React Native tools expect a flat node_modules folder.
+nodeLinker: hoisted
