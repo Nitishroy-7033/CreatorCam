@@ -96,8 +96,8 @@ class Lut(val size: Int, val from: FloatArray, val to: FloatArray, private val v
 
   private var strip: Bitmap? = null
 
-  /** All blue slices side by side, for the live photo preview. */
-  private fun strip(): Bitmap = strip ?: Bitmap.createBitmap(size * size, size, Bitmap.Config.ARGB_8888).also { made ->
+  /** All blue slices side by side, for the live photo preview and the layers of the video editor. */
+  @Synchronized fun strip(): Bitmap = strip ?: Bitmap.createBitmap(size * size, size, Bitmap.Config.ARGB_8888).also { made ->
     val line = IntArray(size * size)
     for (g in 0 until size) {
       for (b in 0 until size) for (r in 0 until size) {

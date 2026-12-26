@@ -3,6 +3,7 @@ import { Asset } from 'expo-media-library';
 import {
   CameraOff,
   ChevronUp,
+  Clapperboard,
   Copy,
   ExternalLink,
   Grid3x3,
@@ -67,7 +68,10 @@ import {
   tagPlace,
   toHeic,
   muteMic,
+  setVibration,
 } from '../../../modules/camera-looks/index';
+import { screenLight } from '../../../modules/camera-looks/index';
+import { RingLight, useRingColour } from './components/RingLight';
 import { MicMeter } from './components/MicMeter';
 import { RecTimer } from './components/RecTimer';
 import { AnimatedIcon, type IconMotion } from '../../components/AnimatedIcon';
@@ -105,13 +109,13 @@ import { type Place, useBackdrop } from '../imageBackground/useBackdrop';
 import { useVlog } from '../vlog/useVlog';
 import { FolderChip, VlogLibrary } from '../vlog/VlogLibrary';
 import { matchPhotoSize, photoSizesFor } from './data/photoSizes';
-import { ACCENT, BUTTON_BG, CONTROLS_HEIGHT, EDGE_GRAB, FRAME_HEIGHT, GRID_LINES, HEIC_QUALITY, MODE_WIDTH, MORE, PRO, PRO_KEYS, PRO_NAMES, QUALITY, EDGE_SNAP, RATIO_ORDER, SHAPES, SIDE_ON, SPEEDS, textShadow, TOP_BAR_HEIGHT } from './constants';
+import { ACCENT, BUTTON_BG, CONTROLS_HEIGHT, EDGE_GRAB, FRAME_HEIGHT, GRID_LINES, HEIC_QUALITY, MODE_WIDTH, MORE, PRO, PRO_KEYS, PRO_NAMES, QUALITY, EDGE_SNAP, type FlashChoice, RATIO_ORDER, SHAPES, SIDE_ON, SPEEDS, textShadow, TOP_BAR_HEIGHT } from './constants';
 import { coverRect, messageOf, nextOf, previewFrame, shutterSeconds } from './utils';
 import { styles } from './CameraScreen.styles';
 import { Chip, CodeButton, QuickTile, RoundIcon, SideButton, spring } from './components/CameraButtons';
 
 // Kept while the app is open, so visiting Settings or the gallery does not switch the light off for good.
-let lastFlash: FlashMode = __DEV__ ? 'off' : 'auto'; // off in development builds, so testing never fires the light
+let lastFlash: FlashChoice = __DEV__ ? 'off' : 'auto'; // off in development builds, so testing never fires the light
 // Kept while the app is open, so visiting the gallery does not drop the filter in use.
 let lastFilter: string | null = null;
 /** The last photo before its filter, shown in the filter panel so looks are not applied twice. */
@@ -124,9 +128,11 @@ type Props = {
   onOpenPermissions: () => void;
   onOpenSettings: () => void;
   onOpenGallery: () => void;
+  /** `folder` is the vlog folder to edit. */
+  onOpenStudio: (folder?: string) => void;
 };
 
-export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, onOpenGallery }: Props) {
+export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, onOpenGallery, onOpenStudio }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height: windowHeight } = useWindowDimensions();
   // Real height of this page: the window height can leave out the system bars.
@@ -136,7 +142,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const { shots, addShot } = useShots();
 
   const [facing, setFacing] = useState<CameraType>('back');
-  const [flash, setFlash] = useState<FlashMode>(lastFlash);
+  const [flash, setFlash] = useState<FlashChoice>(lastFlash);
   lastFlash = flash;
   // Photos and videos each keep their own ratio.
   const [ratios, setRatios] = useState({ photo: '4:3', video: '16:9' });
@@ -412,7 +418,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       lutAmount,
       box: isBackdrop ? backdrop.kind : null,
       back: isBackdrop ? backdrop.picture : null,
-      stabilize: settings.stabilization !== 'Off',
+      stabilize: settings.stabilization,
       mirrorFront: settings.mirrorFront,
       matrix: look,
       smooth,
@@ -421,7 +427,16 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     [videoResolution, cut, settings.videoFormat, settings.videoQuality, settings.videoBitrate, settings.videoFps, settings.microphone, settings.micVolume, settings.noiseReduction, settings.stereoSound, settings.stopAfter, settings.keepAwake, settings.stabilization, settings.mirrorFront, look, lut, lutAmount, smooth, shape, isBackdrop, backdrop.kind, backdrop.picture],
   );
   // Flash "On" keeps the light burning, in photo and video. The front camera has no light, so it flashes the normal way.
-  const torch = flash === 'on' && facing === 'back';
+  // Flash "On" keeps the light burning on either camera (this phone has a front light too).
+  const torch = flash === 'on';
+  // "Ring light" turns the screen into a bright ring round the picture; front camera only.
+  const ringOn = flash === 'ring' && facing === 'front';
+  const camFlash: FlashMode = flash === 'ring' ? 'off' : flash;
+  const [ringColour, setRingColour] = useRingColour();
+  useEffect(() => {
+    screenLight(ringOn ? 1 : -1);
+    return () => screenLight(-1);
+  }, [ringOn]);
   const pro = useMemo(
     () => ({
       iso: proValues.ISO === 'Auto' ? null : Number(proValues.ISO),
@@ -1060,7 +1075,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     let failed = 0;
     for (const uri of uris) await save(uri, 'video', true).catch(() => failed++);
     if (failed) showToast('error', `${failed} of ${uris.length} not saved`, 'Try exporting again.');
-    else showToast('success', 'Clips saved', `${uris.length} videos are in your gallery. They also stay in this folder.`);
+    else showToast('success', 'Clips saved', `${uris.length === 1 ? '1 video is' : `${uris.length} videos are`} in your gallery. They also stay in this folder.`);
   }
 
   // Dual Video: tell the camera where each camera goes. It is sent again whenever the layout or the facing changes.
@@ -1179,6 +1194,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     stops: stops.map(({ key, dy }) => ({ key, dy })),
   };
   hapticsRef.current = settings.haptics;
+  setVibration(settings.haptics);
   const resetKey = `${shownRatio}|${settings.cameraLayout}|${width}x${height}`;
   if (edgeReset.current !== resetKey) {
     // A new ratio is showing: the dragged-out edge is now the real one.
@@ -1224,7 +1240,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
 
   // Every button the top row can hold. The user picks four of them in Settings.
   const topButtons: Record<string, ReactNode> = {
-    Flash: <RoundIcon label="Flash" icon={flash === 'off' ? ZapOff : Zap} onPress={() => setSheet('flash')} active={flash === 'on'} motion="zap" />,
+    Flash: <RoundIcon label="Flash" icon={flash === 'off' ? ZapOff : Zap} onPress={() => setSheet('flash')} active={flash === 'on' || ringOn} motion="zap" />,
     HDR: mode === 'Photo' && <Chip label="HDR" active={settings.mergeHdr} onPress={() => settings.set('mergeHdr', !settings.mergeHdr)} />,
     Resolution: !modeInfo?.fixedSize && <Chip label={resolution} onPress={() => setSheet('resolution')} />,
     Ratio: !modeInfo?.ratio && <Chip label={ratioKey} onPress={() => setSheet('ratio')} />,
@@ -1313,7 +1329,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
                 blur={portraitBlur / 100}
                 front={facing === 'front'}
                 torch={torch}
-                flashAuto={flash !== 'off'} // this camera has no forced flash, so On fires when the scene needs it
+                flashAuto={camFlash !== 'off'} // this camera has no forced flash, so On fires when the scene needs it
                 shape={SHAPES[shownRatio] ?? width / height}
                 photoSize={photoSize?.size} // always sent: the largest may be a hidden size (HdPhoto) the camera only uses when asked
                 quality={quality}
@@ -1336,7 +1352,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
                 ref={camera}
                 style={StyleSheet.absoluteFill}
                 facing={facing}
-                flash={torch ? 'off' : flash} // the light is already on; firing the flash too would make it blink
+                flash={torch ? 'off' : camFlash} // the light is already on; firing the flash too would make it blink
                 enableTorch={torch}
                 ratio={streamRatio}
                 // The camera already uses its largest size by default, so only a smaller choice needs a restart.
@@ -1473,6 +1489,17 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         <WhiteBalanceBar value={white} onChange={setWhite} bottom={controlsHeight + 12} width={width} />
       )}
 
+      {ringOn && !onMorePage && (
+        <RingLight
+          width={width}
+          height={height}
+          top={insets.top + TOP_BAR_HEIGHT + 8}
+          bottom={controlsHeight + 8}
+          colour={ringColour}
+          onColour={setRingColour}
+        />
+      )}
+
       {/* White flash when a photo is taken */}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.flash, { opacity: flashOpacity }]} />
 
@@ -1537,6 +1564,13 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       {!onMorePage && !modeInfo?.noFilter && !isRecording && !filterOpen && (
         <View style={[styles.sideButtons, { top: Math.min(Math.min(frame.top + frame.height - coveredByControls, fullView ? controlsTop - TOP_BAR_HEIGHT : Infinity) - (hasBlur && !beautyOpen ? 146 : 46) - (beautyOpen ? 0 : proKey ? 100 : (isDual && (settings.dualShowLayouts || settings.dualShowShape)) || isBackdrop ? 56 : 0), stripShown ? controlsTop - (fullView ? TOP_BAR_HEIGHT : 0) - 100 : Infinity) }]}>
           <SideButton label="Beauty" icon={WandSparkles} on={isBeautyOn(beauty.values) || beautyOpen} onPress={beautyOpen ? closeBeauty : openBeauty} motion="wiggle" />
+        </View>
+      )}
+
+      {/* The video editor, at the bottom right of the picture, across from Beauty. */}
+      {!onMorePage && !isRecording && !filterOpen && !beautyOpen && !onAir && (
+        <View style={[styles.sideButtons, styles.sideButtonsRight, { top: Math.min(Math.min(frame.top + frame.height - coveredByControls, fullView ? controlsTop - TOP_BAR_HEIGHT : Infinity) - (hasBlur ? 146 : 46) - (proKey ? 100 : (isDual && (settings.dualShowLayouts || settings.dualShowShape)) || isBackdrop ? 56 : 0), stripShown ? controlsTop - (fullView ? TOP_BAR_HEIGHT : 0) - 100 : Infinity) }]}>
+          <SideButton label="Studio, edit videos" icon={Clapperboard} on={false} onPress={() => staysHere() || onOpenStudio()} motion="wiggle" />
         </View>
       )}
 
@@ -1755,6 +1789,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         open={sheet}
         onClose={() => setSheet(null)}
         flash={flash}
+        front={facing === 'front'}
         onFlash={setFlash}
         timer={timer}
         onTimer={setTimer}
@@ -1771,6 +1806,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         visible={sheet === 'quick'}
         onClose={() => setSheet(null)}
         flash={flash}
+        front={facing === 'front'}
         onFlash={setFlash}
         timer={timer}
         onTimer={setTimer}
@@ -1793,7 +1829,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         onAllSettings={onOpenSettings}
       />
 
-      {vlogOpen && <VlogLibrary vlog={vlog} onClose={closeVlog} onExport={exportClips} />}
+      {vlogOpen && <VlogLibrary vlog={vlog} onClose={closeVlog} onExport={exportClips} onEdit={(id) => staysHere() || onOpenStudio(id)} />}
       <ScriptSheet visible={scriptOpen} onClose={() => setScriptOpen(false)} />
       <ModeEditor visible={modesOpen} onClose={() => setModesOpen(false)} />
       <ToastHost top={Math.max(frame.top, insets.top + TOP_BAR_HEIGHT) + 10} />

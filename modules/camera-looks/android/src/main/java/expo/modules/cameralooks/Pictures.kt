@@ -65,6 +65,15 @@ object Pictures {
     new.saveAttributes()
   }
 
+  /** The centre part with this shape (width divided by height), as the preview shows it, `zoom` times closer. */
+  fun centre(width: Int, height: Int, shape: Float, zoom: Float): Rect {
+    val whole = centre(width, height, shape)
+    if (zoom <= 1.001f) return whole
+    val w = (whole.width / zoom).roundToInt()
+    val h = (whole.height / zoom).roundToInt()
+    return Rect((width - w) / 2, (height - h) / 2, w, h)
+  }
+
   /** The centre part with this shape (width divided by height), as the preview shows it. */
   fun centre(width: Int, height: Int, shape: Float): Rect {
     val current = width.toFloat() / height
@@ -78,8 +87,8 @@ object Pictures {
     }
   }
 
-  fun crop(picture: Bitmap, shape: Float): Bitmap {
-    val r = centre(picture.width, picture.height, shape)
+  fun crop(picture: Bitmap, shape: Float, zoom: Float = 1f): Bitmap {
+    val r = centre(picture.width, picture.height, shape, zoom)
     if (r.width == picture.width && r.height == picture.height) return picture
     return Bitmap.createBitmap(picture, r.x, r.y, r.width, r.height).also { picture.recycle() }
   }

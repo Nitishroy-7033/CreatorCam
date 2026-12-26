@@ -8,6 +8,33 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PhotoExtrasTest {
+  @Test fun `the full size is used only where it helps`() {
+    assertEquals(true, HdPhoto.worthIt(dark = false, zoom = 1f, torch = false, locked = false))
+    assertEquals(true, HdPhoto.worthIt(dark = false, zoom = 2f, torch = false, locked = false))
+    assertEquals(false, HdPhoto.worthIt(dark = false, zoom = 3f, torch = false, locked = false))
+    assertEquals(false, HdPhoto.worthIt(dark = true, zoom = 1f, torch = false, locked = false))
+    assertEquals(false, HdPhoto.worthIt(dark = false, zoom = 1f, torch = true, locked = false))
+    assertEquals(false, HdPhoto.worthIt(dark = false, zoom = 1f, torch = false, locked = true))
+  }
+
+  @Test fun `a photo waits for light, white and focus`() {
+    // 2 is "ready" for all three states; 1 is still searching.
+    assertEquals(true, HdPhoto.settled(2, 2, 2, false))
+    assertEquals(false, HdPhoto.settled(1, 2, 2, false))
+    assertEquals(false, HdPhoto.settled(2, 1, 2, false))
+    assertEquals(false, HdPhoto.settled(2, 2, 1, false))
+    assertEquals(false, HdPhoto.settled(2, 2, 2, true))
+    assertEquals(true, HdPhoto.settled(null, null, null, false))
+  }
+
+  @Test fun `zoom keeps the middle`() {
+    val r = Pictures.centre(8160, 6120, 0f, 2f)
+    assertEquals(listOf(2040, 1530, 4080, 3060), listOf(r.x, r.y, r.width, r.height))
+    val wide = Pictures.centre(6120, 8160, 9 / 16f, 2f)
+    assertEquals(9 / 16.0, wide.width.toDouble() / wide.height, 0.001)
+    assertEquals(4080, wide.height)
+  }
+
   private fun bytes(vararg v: Int) = v.map { it.toByte() }.toByteArray()
   private val head = "Exif".toByteArray() + bytes(0, 0)
 

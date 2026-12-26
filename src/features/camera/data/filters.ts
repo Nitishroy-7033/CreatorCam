@@ -62,19 +62,43 @@ export const FILTER_NAMES = FILTERS.map((f) => f.name);
 export const filterMatrix = (name: string) => FILTERS.find((f) => f.name === name)?.matrix ?? null;
 
 /** The Adjust tab of the filter panel. Each runs from -50 to 50; 0 leaves the picture as it is. */
-export type Adjust = { brightness: number; contrast: number; saturation: number; warmth: number };
-export const NO_ADJUST: Adjust = { brightness: 0, contrast: 0, saturation: 0, warmth: 0 };
+export type Adjust = {
+  brightness: number; contrast: number; saturation: number; warmth: number;
+  /** Green (-) to magenta (+). */
+  tint?: number;
+  /** Lifts the blacks for a washed, film look; 0 to 50 (below 0 deepens them). */
+  fade?: number;
+  /** How much of each colour channel: below 0 takes it away, above 0 adds it. */
+  red?: number; green?: number; blue?: number;
+};
+export const NO_ADJUST: Adjust = { brightness: 0, contrast: 0, saturation: 0, warmth: 0, tint: 0, fade: 0, red: 0, green: 0, blue: 0 };
 export const ADJUST_CONTROLS: { key: keyof Adjust; name: string }[] = [
   { key: 'brightness', name: 'Brightness' },
   { key: 'contrast', name: 'Contrast' },
   { key: 'saturation', name: 'Saturation' },
   { key: 'warmth', name: 'Warmth' },
+  { key: 'tint', name: 'Tint' },
+  { key: 'fade', name: 'Fade' },
+  { key: 'red', name: 'Red' },
+  { key: 'green', name: 'Green' },
+  { key: 'blue', name: 'Blue' },
 ];
 
 /** The matrix for the Adjust values, or null when all are 0. Applied after the filter. */
 export function adjustMatrix(a: Adjust): ColorMatrix | null {
-  if (a.brightness === 0 && a.contrast === 0 && a.saturation === 0 && a.warmth === 0) return null;
-  const b = a.brightness * 1.5;
-  const w = a.warmth / 250;
-  return combine(saturation(1 + a.saturation / 50), contrast(1 + a.contrast / 100), tone([1 + w, 1, 1 - w], [b, b, b]));
+  // Projects saved before the newer controls have no value for them.
+  const v = (k: keyof Adjust) => a[k] ?? 0;
+  if (ADJUST_CONTROLS.every((c) => v(c.key) === 0)) return null;
+  const b = v('brightness') * 1.5;
+  const w = v('warmth') / 250;
+  const t = v('tint') / 250;
+  const f = v('fade');
+  const lift = f * 1.2; // the blacks rise by this much, the whites stay
+  const keep = 1 - lift / 255;
+  return combine(
+    saturation(1 + v('saturation') / 50),
+    contrast(1 + v('contrast') / 100),
+    tone([(1 + w) * (1 + t) * (1 + v('red') / 100), (1 - t) * (1 + v('green') / 100), (1 - w) * (1 + t) * (1 + v('blue') / 100)], [b, b, b]),
+    tone([keep, keep, keep], [lift, lift, lift]),
+  );
 }

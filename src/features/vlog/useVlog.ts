@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 
 import { dropClip, joinClips, keepClip } from '../../../modules/camera-looks/index';
+import { usedInStudio } from '../studio/storage';
 
 /** One take. `start` and `end` are the part to use, in seconds: whole clips today, ready for the full editor later. */
 export type VlogClip = { uri: string; picture: string; seconds: number; start: number; end: number; look: string; front: boolean; /** When it was recorded (ms). Missing in clips from before it was kept. */ taken?: number };
@@ -39,6 +40,11 @@ const setMaking = (percent: number | null) => {
   report(percent);
 };
 
+/** Deletes the file of a clip, unless a studio project still uses it. */
+const drop = async (uri: string) => {
+  if (!(await usedInStudio(uri))) await dropClip(uri);
+};
+
 /** The vlog folders and their clips. They are saved after every change, so closing the app loses nothing. */
 export function useVlog() {
   const [project, setProject] = useState<Project>(firstProject);
@@ -68,7 +74,7 @@ export function useVlog() {
         }
       }
       if (!saved?.folders?.length) return;
-      saved.trash?.forEach((uri) => dropClip(uri).catch(() => {})); // deleted just before the app was closed
+      saved.trash?.forEach((uri) => drop(uri).catch(() => {})); // deleted just before the app was closed
       const active = saved.folders.some((f) => f.id === saved.active) ? saved.active : saved.folders[0].id;
       setProject({ folders: saved.folders, active, trash: [] });
       AsyncStorage.removeItem(OLD_KEY).catch(() => {});
@@ -88,7 +94,7 @@ export function useVlog() {
 
   /** Deletes for good what was removed and can no longer be undone. */
   const empty = (uris: string[]) => {
-    uris.forEach((uri) => dropClip(uri).catch(() => {}));
+    uris.forEach((uri) => drop(uri).catch(() => {}));
     setProject((p) => ({ ...p, trash: p.trash.filter((uri) => !uris.includes(uri)) }));
   };
   const finishUndo = () => {
@@ -124,7 +130,7 @@ export function useVlog() {
         finishUndo();
         setRemoved(null);
       }
-      folder.clips.forEach((c) => dropClip(c.uri).catch(() => {}));
+      folder.clips.forEach((c) => drop(c.uri).catch(() => {}));
       setProject((p) => {
         const left = p.folders.filter((f) => f.id !== id);
         if (!left.length) return firstProject();

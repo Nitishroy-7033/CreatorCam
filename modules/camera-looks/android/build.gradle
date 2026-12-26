@@ -11,6 +11,8 @@ android {
   defaultConfig {
     versionCode 1
     versionName "1.0.0"
+    // Keep rules travel with this module, so the app keeps WebRTC when R8 shrinks the release build.
+    consumerProguardFiles "consumer-rules.pro"
   }
 }
 
@@ -45,7 +47,11 @@ dependencies {
   implementation "androidx.media3:media3-common:${media3_version}"
   implementation "androidx.media3:media3-effect:${media3_version}"
   implementation "androidx.media3:media3-transformer:${media3_version}"
+  // Plays the video editor preview. Transformer already brings it into the app.
+  implementation "androidx.media3:media3-exoplayer:${media3_version}"
   implementation "androidx.exifinterface:exifinterface:1.4.2"
+  // To give the editor its own fonts (EditFonts.kt). The version comes from React Native.
+  implementation "com.facebook.react:react-android"
   // Writes HEIC photos.
   implementation "androidx.heifwriter:heifwriter:1.1.0"
 

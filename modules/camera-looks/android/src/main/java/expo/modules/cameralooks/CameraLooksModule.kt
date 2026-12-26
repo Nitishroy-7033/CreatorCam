@@ -3,6 +3,7 @@ package expo.modules.cameralooks
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -14,6 +15,7 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.view.HapticFeedbackConstants
+import android.view.WindowManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -58,7 +60,8 @@ class LookFailedException(message: String, cause: Throwable? = null) : CodedExce
 class VideoValues : Record {
   /** The short side: 720, 1080 or 2160. */
   @Field val size: Int = 1080
-  @Field val stabilize: Boolean = true
+  /** Stabilization: "Off", "Standard" or "Cinematic". */
+  @Field val stabilize: String = "Standard"
   @Field val mirrorFront: Boolean = true
   @Field val matrix: FloatArray? = null
   @Field val smooth: Float = 0f
@@ -115,6 +118,7 @@ class CameraLooksModule : Module() {
   // Running exports. Held here so they are not garbage collected before they finish.
   private val exports = mutableSetOf<Transformer>()
   private lateinit var picker: AppContextActivityResultLauncher<String, String?>
+  private lateinit var mediaPicker: AppContextActivityResultLauncher<String, String?>
 
   private fun obsState() = mapOf(
     "state" to StreamOut.state,
@@ -217,7 +221,17 @@ class CameraLooksModule : Module() {
       OnViewDestroys { view: ClipPlayer -> view.close() }
     }
 
-    Events("onSlowMotion", "onJoin", "onMicrophones", "onVolumeKey", "onTilt", "onRemoteMic", "onObs")
+    // The live preview of the video editor.
+    View(EditPlayer::class) {
+      Name("EditPlayer")
+      Events("onTick", "onEnded", "onFail")
+      Prop("plan") { view: EditPlayer, json: String -> view.setPlan(json) }
+      Prop("playing") { view: EditPlayer, on: Boolean -> view.playing = on }
+      OnViewDestroys { view: EditPlayer -> view.close() }
+      AsyncFunction("seek") { view: EditPlayer, seconds: Double -> view.seek(seconds) }.runOnQueue(Queues.MAIN)
+    }
+
+    Events("onSlowMotion", "onJoin", "onMicrophones", "onVolumeKey", "onTilt", "onRemoteMic", "onObs", "onEditExport")
 
     // Another phone as the microphone. Its state changes arrive as onRemoteMic; the list of microphones changes with it.
     OnStartObserving("onRemoteMic") {
@@ -307,12 +321,14 @@ class CameraLooksModule : Module() {
       mapOf(
         "fps" to videoSpeeds(),
         "clean" to Microphones.canClean,
+        "steady" to (appContext.reactContext?.let { VideoEngine.canSteady(it) } ?: false),
         "rates" to listOf(720, 1080, 2160).associate { "$it" to ClipWriter.makerRate(it) },
       )
     }
 
     RegisterActivityContracts {
       picker = registerForActivityResult(PickFile()) { _, _ -> }
+      mediaPicker = registerForActivityResult(PickMedia()) { _, _ -> }
     }
 
     // Lets the person pick a picture and keeps a copy inside the app. Null when nothing was picked.
@@ -326,6 +342,71 @@ class CameraLooksModule : Module() {
         withContext(Dispatchers.IO) { Lut.import(context, Uri.parse(uri)) }.let { mapOf("path" to it.first, "name" to it.second) }
       }
     }
+
+    // Video editor. "media" picks videos and photos, "audio" one sound. Files that cannot be used are counted, not hidden.
+    AsyncFunction("editPick") Coroutine { kind: String ->
+      val picked = mediaPicker.launch(kind)?.split("\n") ?: emptyList()
+      withContext(Dispatchers.IO) {
+        val files = picked.map { runCatching {
+          val kept = EditMedia.keep(context, Uri.parse(it))
+          runCatching { EditMedia.probe(context, kept) }.onFailure { Vlog.drop(context, kept.toString()) }.getOrThrow()
+        } }
+        mapOf("files" to files.mapNotNull { it.getOrNull() }, "failed" to files.count { it.isFailure })
+      }
+    }
+    AsyncFunction("editProbe") Coroutine { uri: String -> withContext(Dispatchers.IO) { EditMedia.probe(context, Uri.parse(uri)) } }
+    AsyncFunction("editCover") Coroutine { uri: String, seconds: Double -> withContext(Dispatchers.IO) { EditMedia.cover(context, Uri.parse(uri), seconds) } }
+    AsyncFunction("editFrames") Coroutine { uri: String -> withContext(Dispatchers.IO) { EditMedia.frames(context, Uri.parse(uri)) } }
+    AsyncFunction("editWave") Coroutine { uri: String -> withContext(Dispatchers.IO) { EditMedia.wave(context, Uri.parse(uri)) } }
+    AsyncFunction("editSync") Coroutine { a: String, b: String ->
+      withContext(Dispatchers.Default) { EditSync.match(context, Uri.parse(a), Uri.parse(b)).let { mapOf("offset" to it.offset, "score" to it.score) } }
+    }
+    AsyncFunction("editSaveSound") Coroutine { uri: String, name: String -> withContext(Dispatchers.IO) { EditMedia.saveSound(context, Uri.parse(uri), name) } }
+    AsyncFunction("editVoiceStart") { EditMedia.startVoice(context) }
+    AsyncFunction("editVoiceStop") { use: Boolean -> EditMedia.stopVoice(use) }
+    Function("editFonts") { EditFonts.register() }
+    Function("editVoiceLevel") { EditMedia.voiceLevel() }
+    // Opens a video or sound that is in the gallery in another app, or offers it to other apps.
+    AsyncFunction("editOpen") { id: String, share: Boolean ->
+      val video = if (id.startsWith("content:")) Uri.parse(id) else Uri.withAppendedPath(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+      val type = context.contentResolver.getType(video) ?: "video/mp4"
+      val intent = if (share) Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, video) else Intent(Intent.ACTION_VIEW).setDataAndType(video, type)
+      intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).clipData = ClipData.newRawUri("", video)
+      val activity = appContext.currentActivity ?: throw LookFailedException("The app is not open")
+      runCatching { activity.startActivity(if (share) Intent.createChooser(intent, null) else intent) }
+        .onFailure { throw LookFailedException("No app can open this file", it) }
+      Unit
+    }.runOnQueue(Queues.MAIN)
+    Function("editCancel") { appContext.currentActivity?.runOnUiThread { EditExport.cancel() } }
+    AsyncFunction("editExport") { plan: String, options: EditExport.Options, promise: Promise ->
+      // Android stops an app soon after the screen goes dark, and the video with it.
+      val screen = appContext.currentActivity?.window?.decorView
+      screen?.keepScreenOn = true
+      EditExport.start(context, EditPlan.parse(plan), options, { sendEvent("onEditExport", mapOf("percent" to it)) }) { result ->
+        screen?.keepScreenOn = false
+        result.fold({ promise.resolve(it) }, { promise.reject(it as? LookFailedException ?: LookFailedException("The video could not be made: ${it.message}", it)) })
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    // The gallery page: the photos and videos of this app, and its photo editor.
+    AsyncFunction("galleryList") Coroutine { -> withContext(Dispatchers.IO) { Gallery.list(context) } }
+    AsyncFunction("galleryThumb") Coroutine { uri: String, changed: Double -> withContext(Dispatchers.IO) { Gallery.thumb(context, uri, changed.toLong()) } }
+    AsyncFunction("galleryDelete") Coroutine { uris: List<String> -> withContext(Dispatchers.IO) { Gallery.delete(context, uris) } }
+    AsyncFunction("galleryDetails") Coroutine { uri: String -> withContext(Dispatchers.IO) { Gallery.details(context, uri) } }
+    AsyncFunction("galleryShare") { uris: List<String>, video: Boolean ->
+      Gallery.share(appContext.currentActivity ?: throw LookFailedException("The app is not in front"), uris, video)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("photoPreview") Coroutine { uri: String, recipe: String, side: Int -> withContext(Dispatchers.IO) { PhotoEdit.preview(context, uri, recipe, side) } }
+    AsyncFunction("photoSave") Coroutine { uri: String, recipe: String, replace: Boolean, quality: Int ->
+      withContext(Dispatchers.IO) {
+        try {
+          PhotoEdit.save(context, uri, recipe, replace, quality)
+        } catch (e: OutOfMemoryError) {
+          throw LookFailedException("The photo is too big to edit on this phone", e)
+        }
+      }
+    }
+    Function("photoForget") { PhotoEdit.forget() }
 
     AsyncFunction("deleteLut") { path: String -> Lut.delete(context, path) }
 
@@ -396,6 +477,16 @@ class CameraLooksModule : Module() {
         } catch (e: Throwable) {
           promise.reject(LookFailedException("Could not slow the video down: ${e.message}", e))
         }
+      }
+    }
+
+    // Screen brightness for this app only: 0 to 1, or below 0 to give it back to the phone's own setting.
+    Function("screenLight") { level: Double ->
+      val activity = appContext.currentActivity ?: return@Function null
+      activity.runOnUiThread {
+        val params = activity.window.attributes
+        params.screenBrightness = if (level < 0) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else level.toFloat().coerceIn(0f, 1f)
+        activity.window.attributes = params
       }
     }
 

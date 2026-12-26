@@ -12,6 +12,7 @@ import { CameraScreen } from './src/features/camera/CameraScreen';
 import { StreamSync, useOnAir } from './src/features/stream/streamControl';
 import { CameraSettingsScreen } from './src/features/settings/SettingsScreen';
 import { GalleryScreen } from './src/features/gallery/GalleryScreen';
+import { StudioScreen } from './src/features/studio/StudioScreen';
 import { CameraSettingsProvider } from './src/features/settings/CameraSettings';
 import { CameraSessionProvider } from './src/features/settings/CameraSession';
 import { PermissionsScreen } from './src/features/permissions/PermissionsScreen';
@@ -22,6 +23,7 @@ const ROUTES = [
   { key: 'camera', title: 'Camera', focusedIcon: 'camera', unfocusedIcon: 'camera-outline' },
   { key: 'theme', title: 'Theme', focusedIcon: 'palette', unfocusedIcon: 'palette-outline' },
   { key: 'gallery', title: 'Gallery', focusedIcon: 'image', unfocusedIcon: 'image-outline' },
+  { key: 'studio', title: 'Studio', focusedIcon: 'movie', unfocusedIcon: 'movie-outline' },
 ];
 
 // Keep the native logo splash up until the animated copy of it is on screen.
@@ -35,6 +37,8 @@ export default function App() {
   const [mode, setMode] = useState<ThemeMode>('dark');
   const [seed, setSeed] = useState<string>(SEED_COLORS[0].hex);
   const [index, setIndex] = useState(0);
+  const [studioFolder, setStudioFolder] = useState<string>(); // the vlog folder the studio opens with
+  const [studioFiles, setStudioFiles] = useState<string[]>(); // or gallery items for a new project
   // The camera starts behind the logo animation and is ready when the animation ends.
   const [splashDone, setSplashDone] = useState(false);
   const permissions = useAppPermissions();
@@ -86,9 +90,23 @@ export default function App() {
               onOpenPermissions={() => setShowPermissions(true)}
               onOpenSettings={() => setIndex(1)}
               onOpenGallery={() => setIndex(2)}
+              onOpenStudio={(folder) => {
+                setStudioFolder(folder);
+                setStudioFiles(undefined);
+                setIndex(3);
+              }}
             />
           ) : ROUTES[index].key === 'gallery' ? (
-            <GalleryScreen onBack={() => setIndex(0)} />
+            <GalleryScreen
+              onBack={() => setIndex(0)}
+              onOpenStudio={(files) => {
+                setStudioFolder(undefined);
+                setStudioFiles(files);
+                setIndex(3);
+              }}
+            />
+          ) : ROUTES[index].key === 'studio' ? (
+            <StudioScreen folder={studioFolder} files={studioFiles} onBack={() => setIndex(0)} />
           ) : (
             <CameraSettingsScreen
               onBack={() => setIndex(0)}

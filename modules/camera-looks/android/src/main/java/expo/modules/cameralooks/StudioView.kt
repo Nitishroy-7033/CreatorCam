@@ -150,6 +150,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
   @Volatile private var exposure = 0L
   @Volatile private var iso = 0
   @Volatile private var frameTime = 0L
+  @Volatile private var lastFrame: TotalCaptureResult? = null
 
   init {
     setBackgroundColor(Color.BLACK)
@@ -186,7 +187,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
 
   /** Called after React has set all values. */
   fun update() {
-    val wanted = if (mode in ENGINE_MODES) "$mode/$front/${values.size}/${values.fps}/${values.stabilize}" else "$mode/$front/$photoSize/$raw"
+    val wanted = if (mode in ENGINE_MODES) "$mode/$front/${values.size}/${values.fps}/${values.stabilize == "Off"}" else "$mode/$front/$photoSize/$raw"
     if (wanted == started) return
     if (engine != null && camera != null) {
       // Fast taps: the camera that is starting comes first. Only then the last wish counts.
@@ -256,6 +257,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
           result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { exposure = it }
           result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { iso = it }
           result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { frameTime = it }
+          lastFrame = result
         }
       })
     }.build()
@@ -286,10 +288,25 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     uses = list
     camera = provider.bindToLifecycle(owner, selector, *list.toTypedArray())
     camera?.cameraControl?.enableTorch(torch)
+    carried?.let { (zoom, brighter) ->
+      camera?.cameraControl?.setZoomRatio(zoom)
+      camera?.cameraControl?.setExposureCompensationIndex(brighter)
+    }
+    carried = null
     setStockStrength()
+    joinPhotos()
     if (!stockBokeh) watchFrames() else guide.picture = null
     applyControls()
     onStudio(mapOf("kind" to "ready", "raw" to canSaveRaw(provider.getCameraInfo(selector)), "stockBokeh" to stockBokeh))
+  }
+
+  /**
+   * Less grain in dim light, see Tuning.join. Not with the flash, which lights only one picture, not for RAW, and not
+   * for the phone's own bokeh, which does its own joining.
+   */
+  private fun joinPhotos() {
+    val camera = camera ?: return
+    Tuning.join(camera, mode in PHOTO_MODES && photo?.outputFormat == ImageCapture.OUTPUT_FORMAT_JPEG && !stockBokeh && flash == ImageCapture.FLASH_MODE_OFF)
   }
 
   /** Sends the blur slider to the stock bokeh, on phones that let apps set its strength. */
@@ -433,6 +450,12 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     engine.stamp = stamp
     engine.tools = tools
     engine.blur = if (mode == "Video Portrait") blur else null
+    engine.steady = when {
+      !VideoEngine.canSteady(context) -> 0f
+      values.stabilize == "Cinematic" -> 0.13f
+      values.stabilize == "Standard" -> 0.08f
+      else -> 0f
+    }
     if (mode != "Image Background") return
     val kind = values.box ?: "circle"
     if (engine.box?.kind != kind) engine.box = VideoBox(kind, place[0], place[1], place[2])
@@ -523,6 +546,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     val long = short * 16 / 9
     engine.setSize(long, short)
     engine.nextIsFront = front
+    engine.dual = null // left over from Dual Video, it would keep stabilization off
     boundFront = front
     swapping = true
     removeCallbacks(giveUp)
@@ -531,12 +555,25 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     // The front camera may know fewer speeds than the back one. Every phone can do 30.
     val speeds = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty()
     val fps = if (Range(values.fps, values.fps) in speeds) values.fps else 30
+    // Stabilization cuts the edges off. A camera picture one size larger makes up for that, so nothing gets softer.
+    // 4K is the largest there is.
+    val steady = engine.steady > 0f
+    val input = if (!steady) Size(long, short) else when (short) {
+      720 -> Size(1920, 1080)
+      1080 -> Size(2560, 1440)
+      else -> Size(long, short)
+    }
     val builder = Preview.Builder()
       .setTargetFrameRate(Range(fps, fps))
-      .setResolutionSelector(sizes(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY, Size(long, short), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+      .setResolutionSelector(sizes(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY, input, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
     // Video focus moves softly; the photo kind would jump.
     Camera2Interop.Extender(builder).setCaptureRequestTemplate(CameraDevice.TEMPLATE_RECORD)
-    if (values.stabilize && Preview.getPreviewCapabilities(info).isStabilizationSupported) builder.setPreviewStabilizationEnabled(true)
+    engine.setLens { Camera2CameraInfo.from(info).getCameraCharacteristic(it) }
+    Camera2Interop.Extender(builder).setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
+      override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) = engine.taken(result)
+    })
+    // Without a gyroscope only the phone itself can do it. Never both, or they would work against each other.
+    if (!steady && values.stabilize != "Off" && Preview.getPreviewCapabilities(info).isStabilizationSupported) builder.setPreviewStabilizationEnabled(true)
     val live = builder.build()
     live.setSurfaceProvider(engine.executor, engine)
     uses = listOf(live)
@@ -554,7 +591,11 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
 
   /** A place on the picture, given as shares of its width and height, for focus and brightness. */
   fun spot(x: Float, y: Float, camera: Camera): MeteringPoint =
-    DisplayOrientedMeteringPointFactory(display, camera.cameraInfo, width.toFloat(), height.toFloat()).createPoint(x * width, y * height)
+    // Stabilization shows only the middle of the camera picture.
+    (1 - 2 * (engine?.steady?.takeIf { mode != "Dual Video" } ?: 0f)).let { part ->
+      DisplayOrientedMeteringPointFactory(display, camera.cameraInfo, width.toFloat(), height.toFloat())
+        .createPoint((0.5f + (x - 0.5f) * part) * width, (0.5f + (y - 0.5f) * part) * height)
+    }
 
   private fun startClip() {
     val engine = engine ?: throw LookFailedException("The camera is not ready yet")
@@ -724,6 +765,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
   fun setFlash(auto: Boolean) {
     flash = if (auto) ImageCapture.FLASH_MODE_AUTO else ImageCapture.FLASH_MODE_OFF
     photo?.flashMode = flash
+    joinPhotos()
   }
 
   /** Null means automatic. Shutter is in seconds, `ev` in stops. */
@@ -943,8 +985,17 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     val photo = photo ?: return done(Result.failure(LookFailedException("The camera is not ready yet")))
     val wanted = photoSize?.let { runCatching { Size.parseSize(it) }.getOrNull() }
     val hd = wanted?.let { w -> HdPhoto.find(context, front)?.takeIf { it.second == w } }
-    if (hd != null && !raw) return takeHd(hd.first, hd.second, done)
+    val camera = camera
+    if (hd != null && !raw && !stockBokeh && camera != null) {
+      val zoom = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
+      if (HdPhoto.worthIt(isDark(amount()), zoom, torch, Tuning.isLocked(camera))) return takeHd(hd.first, hd.second, camera, zoom, done)
+      android.util.Log.i("StudioView", "normal size instead of 50MP: light ${amount()}, zoom $zoom, torch $torch, locked ${Tuning.isLocked(camera)}")
+    }
     click()
+    // Joining several pictures takes about a second.
+    val slow = isDark(amount()) && camera != null && Tuning.joins(camera)
+    if (slow) onStudio(mapOf("kind" to "hint", "message" to "Hold still"))
+    val rest = { if (slow) onStudio(mapOf("kind" to "hint", "message" to "")) }
     val since = System.nanoTime()
     val file = Pictures.newFile(context, "jpg")
     val details = ImageCapture.Metadata().apply { isReversedHorizontal = front }
@@ -954,11 +1005,13 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     val saved = object : ImageCapture.OnImageSavedCallback {
       override fun onImageSaved(result: ImageCapture.OutputFileResults) {
         if (--left > 0) return
+        rest()
         android.util.Log.i("StudioView", "photo saved in ${(System.nanoTime() - since) / 1_000_000} ms")
         work.execute { done(runCatching { listOfNotNull(cropped(file), negative?.let { Uri.fromFile(it).toString() }) }) }
       }
 
       override fun onError(e: ImageCaptureException) {
+        rest()
         if (left > 0) done(Result.failure(e))
         left = -1
       }
@@ -967,27 +1020,34 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     else photo.takePicture(ImageCapture.OutputFileOptions.Builder(negative).build(), options, main, saved)
   }
 
+  /** Zoom and brightness to set again after a 50MP photo: a camera that starts anew forgets them. */
+  private var carried: Pair<Float, Int>? = null
+
   /**
    * EXPERIMENTAL 50MP photo through the maker's hidden full size (see HdPhoto). CameraX cannot use that size, so it
    * lets go of the camera for about two seconds and starts again afterwards. The screen shows the last frame meanwhile.
    */
-  private fun takeHd(id: String, size: Size, done: (Result<List<String>>) -> Unit) {
+  private fun takeHd(id: String, size: Size, camera: Camera, zoom: Float, done: (Result<List<String>>) -> Unit) {
     click()
     val since = System.nanoTime()
     val turn = held
+    val look = HdPhoto.Look.of(lastFrame)
+    carried = zoom to camera.cameraInfo.exposureState.exposureCompensationIndex
     release()
-    HdPhoto.take(context, id, size, quality, turn, Pictures.newFile(context, "jpg")) { result ->
+    HdPhoto.take(context, id, size, quality, turn, look, Pictures.newFile(context, "jpg")) { result ->
       android.util.Log.i("StudioView", "50MP photo ${if (result.isSuccess) "saved" else "failed"} in ${(System.nanoTime() - since) / 1_000_000} ms")
       main.execute { restart() }
-      work.execute { done(result.mapCatching { listOf(cropped(it)) }) }
+      work.execute { done(result.mapCatching { listOf(cropped(it, zoom)) }) }
     }
   }
 
-  private fun cropped(file: File): String {
+  /** `zoom` is for photos the camera itself took without zoom. */
+  private fun cropped(file: File, zoom: Float = 1f): String {
     val uri = Uri.fromFile(file).toString()
     // Documents and Portrait are cropped later: they work on the whole photo.
-    if (shape <= 0f || abs(shape - 0.75f) < 0.01f || mode == "Documents") return uri
-    val picture = Pictures.crop(Pictures.load(uri), shape)
+    val whole = shape <= 0f || abs(shape - 0.75f) < 0.01f || mode == "Documents"
+    if (whole && zoom <= 1.001f) return uri
+    val picture = Pictures.crop(Pictures.load(uri), if (whole) 0f else shape, zoom)
     return Pictures.save(context, picture, quality, uri).also {
       picture.recycle()
       file.delete()
@@ -1017,6 +1077,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
 
     fun finish() {
       photo.flashMode = flash
+      joinPhotos()
       camera.cameraControl.setExposureCompensationIndex(normal)
       clearControls()
       onStudio(mapOf("kind" to "hint", "message" to "Making the photo…"))
@@ -1045,6 +1106,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
         override fun onError(e: ImageCaptureException) {
           if (shots.isNotEmpty()) return finish()
           photo.flashMode = flash
+          joinPhotos()
           clearControls()
           onStudio(mapOf("kind" to "hint", "message" to ""))
           done(Result.failure(e))
@@ -1055,6 +1117,8 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
 
     fun next() {
       val turn = turns.getOrNull(shots.size - 1) ?: return finish()
+      // Only the first photo joins several pictures: it gives most of the result. More seconds would show every movement.
+      Tuning.join(camera, false)
       var going = false
       val go = Runnable {
         if (!going) {

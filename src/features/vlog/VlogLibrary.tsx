@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   CircleDot,
+  Clapperboard,
   Folder,
   FolderInput,
   FolderPlus,
@@ -62,7 +63,7 @@ export function FolderChip({ vlog, bottom, onPress }: { vlog: Vlog; bottom: numb
               accessibilityState={{ selected: on }}
               accessibilityLabel={`${f.name}, ${countText(n)}${on ? '. Recording here. Tap to open folders' : '. Tap to record here'}`}
             >
-              <AnimatedIcon icon={Folder} size={14} color={on ? '#000' : '#FFF'} motion="nod" />
+              <AnimatedIcon icon={Folder} size={11} color={on ? '#000' : '#FFF'} motion="nod" />
               <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={1}>
                 {f.name}
               </Text>
@@ -73,7 +74,7 @@ export function FolderChip({ vlog, bottom, onPress }: { vlog: Vlog; bottom: numb
           );
         })}
       </ScrollView>
-      <RoundIcon label="Open all vlog folders" icon={LayoutGrid} motion="pop" onPress={onPress} size={32} />
+      <RoundIcon label="Open all vlog folders" icon={LayoutGrid} motion="pop" onPress={onPress} size={26} />
     </View>
   );
 }
@@ -132,7 +133,14 @@ function MoveSheet({ folders, from, onPick, onNew, onCancel }: { folders: VlogFo
 }
 
 /** Vlog folders over the whole screen. First the folders; open one to play, pick, move, reorder and delete its clips. */
-export function VlogLibrary({ vlog, onClose, onExport }: { vlog: Vlog; onClose: () => void; /** Saves these clips to the gallery, one by one. */ onExport: (uris: string[]) => Promise<void> }) {
+export function VlogLibrary({ vlog, onClose, onExport, onEdit }: {
+  vlog: Vlog;
+  onClose: () => void;
+  /** Saves these clips to the gallery, one by one. */
+  onExport: (uris: string[]) => Promise<void>;
+  /** Opens this folder in the video editor. */
+  onEdit: (id: string) => void;
+}) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [viewId, setViewId] = useState<string | null>(null); // null: the folders page
@@ -147,7 +155,7 @@ export function VlogLibrary({ vlog, onClose, onExport }: { vlog: Vlog; onClose: 
   const clips = open?.clips ?? [];
   const selecting = picked.length > 0;
   const size = (width - GAP * (COLUMNS + 1)) / COLUMNS;
-  const card = (width - GAP * 3) / 2;
+  const card = (width - 12 * 3) / 2;
 
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -242,8 +250,8 @@ export function VlogLibrary({ vlog, onClose, onExport }: { vlog: Vlog; onClose: 
           data={vlog.folders}
           keyExtractor={(f) => f.id}
           numColumns={2}
-          contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + 24 }]}
-          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={[styles.folders, { paddingBottom: insets.bottom + 24 }]}
+          columnWrapperStyle={styles.foldersRow}
           renderItem={({ item }) => {
             const recording = item.id === vlog.activeFolder.id;
             const cover = item.clips[item.clips.length - 1]?.picture;
@@ -258,10 +266,18 @@ export function VlogLibrary({ vlog, onClose, onExport }: { vlog: Vlog; onClose: 
                     </View>
                   )}
                 </View>
-                <Text style={styles.folderName} numberOfLines={1}>
-                  {item.name}
-                </Text>
+                <View style={styles.folderLine}>
+                  <AnimatedIcon icon={Folder} size={16} color={ACCENT} motion="nod" />
+                  <Text style={styles.folderName} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                </View>
                 <Text style={styles.sub}>{`${countText(item.clips.length)} · ${clock(total(item))}`}</Text>
+                {item.clips.length > 0 && (
+                  <View style={styles.cardEdit}>
+                    <RoundIcon label={`Edit ${item.name} in Studio`} icon={Clapperboard} motion="wiggle" onPress={() => onEdit(item.id)} size={36} />
+                  </View>
+                )}
               </Pressable>
             );
           }}
@@ -271,26 +287,6 @@ export function VlogLibrary({ vlog, onClose, onExport }: { vlog: Vlog; onClose: 
         <>
           <View style={styles.head}>
             <Text style={[styles.sub, styles.headText]}>{`${countText(clips.length)} · ${clock(total(open))}`}</Text>
-            {clips.length > 0 && (
-              <Pressable
-                onPress={async () => {
-                  if (saving) return;
-                  setSaving(true);
-                  try {
-                    await onExport(clips.map((c) => c.uri));
-                  } finally {
-                    setSaving(false);
-                  }
-                }}
-                style={[styles.recordHere, styles.recordHereBtn, saving && styles.disabled]}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel="Save all clips to the gallery"
-              >
-                <AnimatedIcon icon={Download} size={14} color="#FFF" motion="nod" />
-                <Text style={styles.recordHereBtnText}>{saving ? 'Saving…' : 'Export all'}</Text>
-              </Pressable>
-            )}
             {open.id === vlog.activeFolder.id ? (
               <View style={styles.recordHere}>
                 <AnimatedIcon icon={Check} size={14} color={ACCENT} motion="pop" />
@@ -314,7 +310,7 @@ export function VlogLibrary({ vlog, onClose, onExport }: { vlog: Vlog; onClose: 
             data={clips}
             keyExtractor={(c) => c.uri}
             numColumns={asList ? 1 : COLUMNS}
-            contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + 24 }]}
+            contentContainerStyle={[styles.grid, { paddingBottom: 24 }]}
             columnWrapperStyle={asList ? undefined : styles.gridRow}
             initialNumToRender={18}
             windowSize={7}
@@ -360,6 +356,34 @@ export function VlogLibrary({ vlog, onClose, onExport }: { vlog: Vlog; onClose: 
               );
             }}
           />
+          <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }]}>
+            {clips.length > 0 && (
+              <Pressable onPress={() => onEdit(open.id)} style={styles.exportBtn} hitSlop={4} accessibilityRole="button">
+                <AnimatedIcon icon={Clapperboard} size={18} color="#000" motion="wiggle" />
+                <Text style={styles.exportText}>Edit in Studio</Text>
+              </Pressable>
+            )}
+            {clips.length > 0 && (
+              <Pressable
+                onPress={async () => {
+                  if (saving) return;
+                  setSaving(true);
+                  try {
+                    await onExport(clips.map((c) => c.uri));
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                style={[styles.exportBtn, styles.second, saving && styles.disabled]}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel="Save all clips to the gallery"
+              >
+                <AnimatedIcon icon={Download} size={18} color="#FFF" motion="nod" />
+                <Text style={[styles.exportText, { color: '#FFF' }]}>{saving ? 'Saving…' : 'Save to gallery'}</Text>
+              </Pressable>
+            )}
+          </View>
         </>
       )}
 
@@ -400,15 +424,15 @@ export function VlogLibrary({ vlog, onClose, onExport }: { vlog: Vlog; onClose: 
 
 const styles = StyleSheet.create({
   chipRow: { position: 'absolute', left: 0, right: 14, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  chipList: { paddingLeft: 14, gap: 8 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, maxWidth: 180, paddingLeft: 10, paddingRight: 5, borderRadius: 16, backgroundColor: BUTTON_BG },
+  chipList: { paddingLeft: 14, gap: 6 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 24, maxWidth: 130, paddingLeft: 8, paddingRight: 3, borderRadius: 12, backgroundColor: BUTTON_BG },
   chipOn: { backgroundColor: ACCENT },
-  chipText: { color: '#FFF', fontSize: 13, fontWeight: '600', flexShrink: 1, ...textShadow },
+  chipText: { color: '#FFF', fontSize: 11, fontWeight: '600', flexShrink: 1, ...textShadow },
   chipTextOn: { color: '#000', textShadowRadius: 0 },
-  dot: { minWidth: 22, height: 22, paddingHorizontal: 6, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: ACCENT },
+  dot: { minWidth: 17, height: 17, paddingHorizontal: 4, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: ACCENT },
   dotOn: { backgroundColor: '#000' },
   dotEmpty: { backgroundColor: 'rgba(255,255,255,0.25)' },
-  dotText: { color: '#000', fontSize: 11, fontWeight: '800' },
+  dotText: { color: '#000', fontSize: 9, fontWeight: '800' },
   dotTextOn: { color: ACCENT },
 
   root: { backgroundColor: '#0B0B0C', zIndex: 50 },
@@ -428,7 +452,15 @@ const styles = StyleSheet.create({
   gridRow: { gap: GAP },
   folder: { gap: 3, marginBottom: 8 },
   cover: { borderRadius: 12, overflow: 'hidden', backgroundColor: '#1E1E20', alignItems: 'center', justifyContent: 'center' },
-  folderName: { color: '#FFF', fontSize: 15, fontWeight: '700', marginTop: 4 },
+  folderName: { color: '#FFF', fontSize: 15, fontWeight: '700', flexShrink: 1 },
+  folderLine: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
+  folders: { padding: 12, gap: 12 },
+  foldersRow: { gap: 12 },
+  bottomBar: { flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#2A2A2D' },
+  second: { backgroundColor: '#2A2A2D' },
+  cardEdit: { position: 'absolute', right: 6, top: 6 },
+  exportBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 48, borderRadius: 24, backgroundColor: ACCENT },
+  exportText: { color: '#000', fontSize: 15, fontWeight: '700' },
   recBadge: { position: 'absolute', top: 6, left: 6, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, height: 20, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.65)' },
   recBadgeText: { color: '#FFF', fontSize: 10, fontWeight: '700' },
   clip: { borderRadius: 8, overflow: 'hidden', backgroundColor: '#1E1E20', justifyContent: 'space-between' },

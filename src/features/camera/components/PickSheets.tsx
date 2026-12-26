@@ -1,11 +1,10 @@
-import type { FlashMode } from 'expo-camera';
 import { TimerOff } from 'lucide-react-native';
 import { View } from 'react-native';
 
 import { AnimatedIcon } from '../../../components/AnimatedIcon';
 import { BigValue, OptionCards } from '../../../components/OptionCards';
 import { Sheet } from '../../../components/Sheet';
-import { ACCENT, FLASH_OPTIONS, RATIOS, TIMERS } from '../constants';
+import { ACCENT, flashOptions, type FlashChoice, RATIOS, TIMERS } from '../constants';
 import type { PhotoSize } from '../data/photoSizes';
 import { styles } from '../CameraScreen.styles';
 
@@ -15,8 +14,10 @@ type Props = {
   /** The open sheet, if it is one of these. */
   open: string | null;
   onClose: () => void;
-  flash: FlashMode;
-  onFlash: (v: FlashMode) => void;
+  flash: FlashChoice;
+  onFlash: (v: FlashChoice) => void;
+  /** Front camera: offers the screen ring light too. */
+  front?: boolean;
   timer: number;
   onTimer: (v: number) => void;
   ratioKey: string;
@@ -42,7 +43,7 @@ export function PickSheets(p: Props) {
         <OptionCards
           value={p.flash}
           onPick={pick(p.onFlash)}
-          options={FLASH_OPTIONS.map((o) => ({
+          options={flashOptions(!!p.front).map((o) => ({
             value: o.mode,
             label: o.label,
             caption: o.label,

@@ -1,5 +1,6 @@
-import { Check, FilePlus, Pencil, Trash2, X } from 'lucide-react-native';
-import { type ComponentRef, type ReactNode, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Bookmark, Check, FilePlus, Pencil, Trash2, X } from 'lucide-react-native';
+import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { type ColorMatrix, LookView } from '../../../../modules/camera-looks/index';
@@ -7,7 +8,7 @@ import { AnimatedIcon } from '../../../components/AnimatedIcon';
 import { showToast } from '../../../components/Toast';
 import { styles as camera } from '../CameraScreen.styles';
 import { ACCENT, BUTTON_BG, SAMPLE_COLORS } from '../constants';
-import { ADJUST_CONTROLS, type Adjust, FILTERS, NO_ADJUST } from '../data/filters';
+import { ADJUST_CONTROLS, type Adjust, adjustMatrix, combine, FILTERS, NO_ADJUST } from '../data/filters';
 import type { Luts } from '../data/useLuts';
 import { messageOf } from '../utils';
 import { BeautySlider } from './BeautyPanel';
@@ -27,11 +28,38 @@ type Props = {
   onPeek: (key: string | null) => void;
 };
 
+/** A saved mix of a look, its strength and the Adjust values, to use again with one tap. */
+type Preset = { id: string; name: string; look: string; amount: number; adjust: Adjust };
+const PRESETS_KEY = 'camera-presets-v1';
+
+function presetMatrix(p: Preset): ColorMatrix | null {
+  const steps = [FILTERS.find((f) => f.name === p.look)?.matrix ?? null, adjustMatrix(p.adjust)].filter((m): m is ColorMatrix => m !== null);
+  return steps.length ? combine(...steps) : null;
+}
+
+function usePresets() {
+  const [presets, setPresets] = useState<Preset[]>([]);
+  useEffect(() => {
+    AsyncStorage.getItem(PRESETS_KEY).then((s) => s && setPresets(JSON.parse(s) as Preset[]), () => {});
+  }, []);
+  const store = (next: Preset[]) => {
+    setPresets(next);
+    AsyncStorage.setItem(PRESETS_KEY, JSON.stringify(next)).catch((e) => showToast('error', 'Preset not saved', messageOf(e)));
+  };
+  return {
+    presets,
+    add: (p: Omit<Preset, 'id'>) => store([...presets, { ...p, id: `${Date.now()}` }]),
+    remove: (id: string) => store(presets.filter((p) => p.id !== id)),
+  };
+}
+
 /** The row of looks under the picture: built-in filters, the user's own .cube files, and how strong the look is. */
 export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, adjust, onAdjust, onPeek }: Props) {
-  const [tab, setTab] = useState<'Filters' | 'Adjust'>('Filters');
+  const [tab, setTab] = useState<'Filters' | 'Adjust' | 'Presets'>('Filters');
+  const presets = usePresets();
+  const [presetName, setPresetName] = useState<string | null>(null); // while a preset is named
   const [adjustKey, setAdjustKey] = useState<keyof Adjust>('brightness');
-  const adjusted = ADJUST_CONTROLS.some((c) => adjust[c.key] !== 0);
+  const adjusted = ADJUST_CONTROLS.some((c) => (adjust[c.key] ?? 0) !== 0);
   const [importing, setImporting] = useState(false);
   const [newName, setNewName] = useState<string | null>(null); // while a look is renamed
   const row = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -118,7 +146,7 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
       </View>
 
       <View style={styles.tabs}>
-        {(['Filters', 'Adjust'] as const).map((t) => (
+        {(['Filters', 'Adjust', 'Presets'] as const).map((t) => (
           <Pressable key={t} onPress={() => setTab(t)} hitSlop={8} accessibilityRole="tab" accessibilityState={{ selected: tab === t }}>
             <Text style={[styles.tab, tab === t && styles.tabOn]}>{t}</Text>
             <View style={[styles.tabLine, tab === t && { backgroundColor: ACCENT }]} />
@@ -126,14 +154,76 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
         ))}
       </View>
 
-      {tab === 'Adjust' ? (
+      {tab === 'Presets' ? (
+        <>
+          {presetName !== null ? (
+            <View style={styles.chips}>
+              <TextInput
+                value={presetName}
+                onChangeText={setPresetName}
+                autoFocus
+                maxLength={24}
+                placeholder="Preset name"
+                placeholderTextColor="rgba(255,255,255,0.5)"
+                style={[styles.input, { flex: 1 }]}
+                accessibilityLabel="Name of the preset"
+                onSubmitEditing={() => {
+                  const name = presetName.trim() || `Preset ${presets.presets.length + 1}`;
+                  presets.add({ name, look: value, amount: luts.amountOf(value), adjust });
+                  setPresetName(null);
+                  showToast('success', `Saved "${name}"`);
+                }}
+              />
+              <Pressable onPress={() => setPresetName(null)} style={styles.chip} accessibilityRole="button" accessibilityLabel="Cancel">
+                <Text style={styles.chipText}>Cancel</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Pressable onPress={() => setPresetName('')} style={[styles.chip, styles.chipOn, styles.save]} accessibilityRole="button" accessibilityLabel="Save the current look and adjust as a preset">
+              <AnimatedIcon icon={Bookmark} size={16} color="#000" motion="pop" />
+              <Text style={[styles.chipText, { color: '#000' }]}>Save current as preset</Text>
+            </Pressable>
+          )}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={camera.filterRow}>
+            {presets.presets.map((p) => {
+              const missing = p.look.endsWith('.lut') && !luts.find(p.look);
+              return (
+                <Pressable
+                  key={p.id}
+                  onPress={() => {
+                    if (missing) return showToast('error', 'The LUT of this preset was deleted');
+                    onChange(p.look);
+                    luts.setAmount(p.look, p.amount);
+                    onAdjust(p.adjust);
+                  }}
+                  onLongPress={() => {
+                    presets.remove(p.id);
+                    showToast('success', `Deleted "${p.name}"`);
+                  }}
+                  style={[camera.filterItem, styles.item]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Preset ${p.name}. Hold to delete`}
+                >
+                  <View style={[camera.filterThumb, styles.thumb, missing && { opacity: 0.4 }]}>
+                    <LookView matrix={presetMatrix(p)} lut={p.look.endsWith('.lut') ? p.look : undefined} style={StyleSheet.absoluteFill}>
+                      {picture}
+                    </LookView>
+                  </View>
+                  <Text numberOfLines={1} style={[camera.filterName, styles.name]}>{p.name}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          <Text style={styles.hint}>{presets.presets.length ? 'Tap to use · hold to delete' : 'No presets yet. Pick a look, adjust it, then save.'}</Text>
+        </>
+      ) : tab === 'Adjust' ? (
         <>
           <BeautySlider
             key={adjustKey}
             name={ADJUST_CONTROLS.find((c) => c.key === adjustKey)?.name ?? ''}
             min={-50}
             max={50}
-            value={adjust[adjustKey]}
+            value={adjust[adjustKey] ?? 0}
             onChange={(v) => onAdjust({ ...adjust, [adjustKey]: v })}
           />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
@@ -141,7 +231,7 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
               const on = c.key === adjustKey;
               return (
                 <Pressable key={c.key} onPress={() => setAdjustKey(c.key)} style={[styles.chip, on && styles.chipOn]} accessibilityRole="button" accessibilityLabel={`${c.name}, ${adjust[c.key]}`}>
-                  <Text style={[styles.chipText, on && { color: '#000' }]}>{c.name}{adjust[c.key] !== 0 ? ` ${adjust[c.key] > 0 ? '+' : ''}${adjust[c.key]}` : ''}</Text>
+                  <Text style={[styles.chipText, on && { color: '#000' }]}>{c.name}{(adjust[c.key] ?? 0) !== 0 ? ` ${(adjust[c.key] ?? 0) > 0 ? '+' : ''}${adjust[c.key]}` : ''}</Text>
                 </Pressable>
               );
             })}
@@ -184,6 +274,7 @@ const styles = StyleSheet.create({
   chips: { gap: 8, paddingHorizontal: 16 },
   chip: { paddingHorizontal: 14, height: 30, borderRadius: 15, justifyContent: 'center', backgroundColor: BUTTON_BG },
   chipOn: { backgroundColor: ACCENT },
+  save: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'center', marginVertical: 6 },
   chipText: { color: '#FFF', fontSize: 13, fontWeight: '600' },
   hint: { color: '#999', fontSize: 11, textAlign: 'center' },
   title: { flexDirection: 'row', alignItems: 'center', gap: 14, maxWidth: '70%' },

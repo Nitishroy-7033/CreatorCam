@@ -1,5 +1,5 @@
 import type { CameraRatio, FlashMode } from 'expo-camera';
-import { type LucideIcon, Zap, ZapOff } from 'lucide-react-native';
+import { CircleDot, type LucideIcon, Zap, ZapOff } from 'lucide-react-native';
 
 import { WHITE_VALUES } from './components/FocusRing';
 
@@ -26,11 +26,16 @@ export const RATIOS: { key: string; ratio: CameraRatio; shape: [number, number] 
   { key: '1:1', ratio: '1:1', shape: [34, 34] },
   { key: 'Full', ratio: '16:9', shape: [20, 44] },
 ];
-export const FLASH_OPTIONS: { mode: FlashMode; label: string; icon: LucideIcon }[] = [
+/** The camera's flash modes, plus 'ring': the front camera's screen ring light. */
+export type FlashChoice = FlashMode | 'ring';
+export const FLASH_OPTIONS: { mode: FlashChoice; label: string; icon: LucideIcon }[] = [
   { mode: 'auto', label: 'Auto', icon: Zap },
   { mode: 'on', label: 'On', icon: Zap },
+  { mode: 'ring', label: 'Ring light', icon: CircleDot },
   { mode: 'off', label: 'Off', icon: ZapOff },
 ];
+/** The flash choices for one camera: the ring light is only for the front camera. */
+export const flashOptions = (front: boolean) => FLASH_OPTIONS.filter((o) => front || o.mode !== 'ring');
 export const TIMERS = [0, 3, 5, 10];
 
 // Height of the top row under the front-camera hole, and of zoom + modes + shutter above the navigation bar.

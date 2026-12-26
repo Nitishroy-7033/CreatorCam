@@ -1,8 +1,10 @@
 package expo.modules.cameralooks
 
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
@@ -23,6 +25,12 @@ object Tuning {
 
   private val own = WeakHashMap<CameraControl, CaptureRequestOptions.Builder.() -> Unit>()
   private val locked = WeakHashMap<CameraControl, Boolean>()
+  private val joined = WeakHashMap<CameraControl, Boolean>()
+
+  private const val JOIN = "com.mediatek.mfnrfeature.mfbmode"
+  private const val CAN_JOIN = "com.mediatek.mfnrfeature.availablemfbmodes"
+  /** The phone decides by the light how many pictures it takes. */
+  private const val BY_LIGHT = 255
 
   /** Turns "2800K" and the like into a white balance mode. Anything else means automatic. */
   fun whiteFor(name: String) = when (name) {
@@ -46,6 +54,25 @@ object Tuning {
     apply(camera)
   }
 
+  fun isLocked(camera: Camera) = locked[camera.cameraControl] == true
+
+  /**
+   * Lets the phone take several pictures for one photo and join them, which removes much of the grain in dim light. The
+   * maker's own camera app does the same through this private MediaTek key. Does nothing on phones without it.
+   */
+  fun join(camera: Camera, on: Boolean) {
+    if ((joined[camera.cameraControl] ?: false) == on || (on && !canJoin(camera))) return
+    joined[camera.cameraControl] = on
+    apply(camera)
+  }
+
+  fun joins(camera: Camera) = joined[camera.cameraControl] == true
+
+  private fun canJoin(camera: Camera) = runCatching {
+    val modes = Camera2CameraInfo.from(camera.cameraInfo).getCameraCharacteristic(CameraCharacteristics.Key(CAN_JOIN, IntArray::class.java))
+    modes != null && BY_LIGHT in modes
+  }.getOrDefault(false)
+
   /** Holds the brightness and the white where they are now. Focus is held by the focus action itself. */
   fun lock(camera: Camera, on: Boolean) {
     if ((locked[camera.cameraControl] ?: false) == on) return
@@ -58,6 +85,7 @@ object Tuning {
     val options = CaptureRequestOptions.Builder().apply {
       own[control]?.invoke(this)
       if (white != CameraMetadata.CONTROL_AWB_MODE_AUTO) setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, white)
+      if (joined[control] == true) setCaptureRequestOption(CaptureRequest.Key(JOIN, IntArray::class.java), intArrayOf(BY_LIGHT))
       if (locked[control] == true) {
         setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
         setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)

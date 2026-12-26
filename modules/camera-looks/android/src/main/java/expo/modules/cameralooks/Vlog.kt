@@ -74,7 +74,7 @@ object Vlog {
   /** Deletes a clip and its small picture. Only touches this folder. */
   fun drop(context: Context, uri: String) {
     val clip = File(Uri.parse(uri).path ?: return)
-    if (clip.parentFile != folder(context)) return
+    if (clip.parentFile != folder(context) && clip.parentFile != File(context.filesDir, "studio") && clip.parentFile != File(context.cacheDir, EditExport.FOLDER)) return // only the app's own copies
     clip.delete()
     File(clip.parentFile, "${clip.nameWithoutExtension}.jpg").delete()
   }

@@ -36,6 +36,7 @@ export const styles = StyleSheet.create({
   br: { right: 0, bottom: 0, borderRightWidth: 2, borderBottomWidth: 2, borderBottomRightRadius: 6 },
 
   sideButtons: { position: 'absolute', left: 14 },
+  sideButtonsRight: { left: undefined, right: 14 },
   // The grab area along the picture's bottom edge, and the bar that shows while it is dragged.
   edgeStrip: { position: 'absolute', left: 0, right: 0, height: EDGE_GRAB + 6, alignItems: 'center' },
   edgeHandle: { position: 'absolute', top: EDGE_GRAB - 2, width: 40, height: 4, borderRadius: 2, backgroundColor: '#FFF' },

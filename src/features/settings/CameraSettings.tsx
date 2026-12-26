@@ -30,7 +30,7 @@ export const PEAK_COLORS = [
 export const peakHex = (name: string) => PEAK_COLORS.find((c) => c.name === name)?.hex ?? PEAK_COLORS[0].hex;
 /** A fixed video bitrate in Mbps, or Auto to use Video Quality. */
 export const VIDEO_BITRATES = ['Auto', '10', '20', '35', '50', '80', '100'];
-export const STABILIZATION = ['Auto', 'Standard', 'Cinematic', 'Off'];
+export const STABILIZATION = ['Standard', 'Cinematic', 'Off'];
 export const GRID_STYLES = ['Off', '3x3', '4x4', 'Golden'];
 /** How every value slider looks: a dial ruler bent into an arc, or a straight ruler. */
 export const SLIDER_STYLES = ['Curve', 'Flat'];
@@ -191,7 +191,7 @@ export const DEFAULTS: Settings = {
   videoFormat: 'H.265',
   videoQuality: 'High',
   videoRatio: '16:9',
-  stabilization: 'Auto',
+  stabilization: 'Standard',
   recordAudio: true,
   microphone: 'auto',
   micVolume: 'Normal',
@@ -239,7 +239,7 @@ export const DEFAULTS: Settings = {
   saveToGallery: true,
   saveLocation: false,
   rememberLastMode: true,
-  haptics: true,
+  haptics: false,
   lastMode: 'Photo',
 };
 
@@ -252,7 +252,9 @@ function readSaved(raw: string): Settings {
   const old = defaultRatio ? { photoRatio: defaultRatio, videoRatio: defaultRatio } : {};
   const all = { ...DEFAULTS, ...old, ...saved };
   // The size once carried the speed with it, as in "4K 30fps".
-  return { ...all, videoResolution: all.videoResolution.split(' ')[0] };
+  // Stabilization once had an "Auto" that did the same as Standard.
+  const stabilization = STABILIZATION.includes(all.stabilization) ? all.stabilization : DEFAULTS.stabilization;
+  return { ...all, stabilization, videoResolution: all.videoResolution.split(' ')[0] };
 }
 
 type Value = Settings & {

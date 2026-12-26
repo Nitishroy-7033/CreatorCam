@@ -19,8 +19,8 @@ export function VideoTab({ link }: TabProps) {
         {link('videoQuality', Gauge, 'Video Quality')}
         {link('videoBitrate', Activity, 'Bitrate', { hint: 'Auto follows Video Quality' })}
         {link('videoFormat', FileVideo, 'File Format')}
-        {link('videoRatio', Crop, 'Aspect Ratio', { hint: 'Videos are saved the way the screen shows them' })}
-        {link('stabilization', Video, 'Stabilization', { hint: 'Works only if the phone supports it', last: true })}
+        {link('videoRatio', Crop, 'Aspect Ratio', { hint: 'Videos are saved the way the screen shows them', last: !phoneVideo().steady })}
+        {phoneVideo().steady && link('stabilization', Video, 'Stabilization', { hint: 'Not for Slow Motion and Dual Video', last: true })}
       </Section>
 
       <Section title="SOUND">

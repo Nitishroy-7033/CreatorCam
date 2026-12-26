@@ -30,6 +30,8 @@ type Props = {
   size?: number;
   color?: string;
   strokeWidth?: number;
+  /** Colour inside the lines. Without it the icon is only lines. */
+  fill?: string;
   /** How the icon moves. */
   motion?: IconMotion;
   /** The icon plays its motion once when it appears and again every time this value changes. */
@@ -72,6 +74,7 @@ export const AnimatedIcon = memo(function AnimatedIcon({
   size = 20,
   color = '#FFF',
   strokeWidth = 2,
+  fill = 'none',
   motion = 'pop',
   trigger,
   tap,
@@ -102,7 +105,7 @@ export const AnimatedIcon = memo(function AnimatedIcon({
 
   return (
     <Animated.View style={{ transform }}>
-      <Icon size={size} color={color} strokeWidth={strokeWidth} />
+      <Icon size={size} color={color} strokeWidth={strokeWidth} fill={fill} />
     </Animated.View>
   );
 });

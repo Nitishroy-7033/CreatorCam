@@ -1,4 +1,3 @@
-import type { FlashMode } from 'expo-camera';
 import {
   BarChart3,
   Crop,
@@ -26,7 +25,7 @@ import { View } from 'react-native';
 import { Sheet } from '../../../components/Sheet';
 import { GRID_STYLES, type Settings as SettingsShape, useCameraSettings } from '../../settings/CameraSettings';
 import { styles } from '../CameraScreen.styles';
-import { FLASH_OPTIONS, RATIOS, TIMERS } from '../constants';
+import { flashOptions, type FlashChoice, RATIOS, TIMERS } from '../constants';
 import { nextOf } from '../utils';
 import { QuickTile } from './CameraButtons';
 import { WHITE_VALUES, whiteName } from './FocusRing';
@@ -34,8 +33,10 @@ import { WHITE_VALUES, whiteName } from './FocusRing';
 type Props = {
   visible: boolean;
   onClose: () => void;
-  flash: FlashMode;
-  onFlash: (v: FlashMode) => void;
+  flash: FlashChoice;
+  onFlash: (v: FlashChoice) => void;
+  /** Front camera: offers the screen ring light too. */
+  front?: boolean;
   timer: number;
   onTimer: (v: number) => void;
   white: string;
@@ -81,10 +82,10 @@ export function QuickSheet(p: Props) {
         <QuickTile
           icon={p.flash === 'off' ? ZapOff : Zap}
           name="Flash"
-          value={FLASH_OPTIONS.find((o) => o.mode === p.flash)?.label}
-          on={p.flash === 'on'}
+          value={flashOptions(!!p.front).find((o) => o.mode === p.flash)?.label}
+          on={p.flash === 'on' || p.flash === 'ring'}
           motion="zap"
-          onPress={() => p.onFlash(nextOf(FLASH_OPTIONS.map((o) => o.mode), p.flash))}
+          onPress={() => p.onFlash(nextOf(flashOptions(!!p.front).map((o) => o.mode), p.flash))}
         />
         <QuickTile icon={Timer} name="Timer" value={p.timer ? `${p.timer}s` : 'Off'} on={p.timer > 0} motion="wiggle" onPress={() => p.onTimer(nextOf(TIMERS, p.timer))} />
         <QuickTile

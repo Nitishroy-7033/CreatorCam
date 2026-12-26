@@ -10,9 +10,19 @@ export type VideoAbilities = {
   fps: number[];
   /** The phone can take noise out of the sound. */
   clean: boolean;
+  /** The phone has a gyroscope, which stabilization needs. */
+  steady: boolean;
   /** Bits per second the phone maker uses, by the short side of the picture ("720", "1080", "2160"). */
   rates: Record<string, number>;
 };
+
+/** A file the video editor can use. A photo has 0 seconds. */
+export type EditFile = { uri: string; kind: 'video' | 'photo' | 'audio'; name: string; seconds: number; width: number; height: number };
+/** Small pictures of a video, one every `step` seconds. An empty text is a picture that could not be read. */
+export type EditFrames = { step: number; pictures: string[] };
+
+/** `short` is the short side in pixels, `fps` the most pictures a second, `small` uses HEVC in place of H.264. */
+export type EditOptions = { short: number; fps: number; bitrate: number; small: boolean; soundOnly: boolean; name: string };
 
 type NativeModule = {
   maxZoom(front: boolean): number;
@@ -26,12 +36,35 @@ type NativeModule = {
   dropClip(uri: string): Promise<void>;
   joinClips(uris: string[]): Promise<string>;
   cancelJoin(): void;
+  editPick(kind: 'media' | 'audio'): Promise<{ files: EditFile[]; failed: number }>;
+  editProbe(uri: string): Promise<EditFile>;
+  editFrames(uri: string): Promise<EditFrames>;
+  editCover(uri: string, seconds: number): Promise<string>;
+  editWave(uri: string): Promise<number[]>;
+  editVoiceStart(): Promise<void>;
+  editVoiceStop(use: boolean): Promise<string | null>;
+  editVoiceLevel(): number;
+  editFonts(): string[];
+  editCancel(): void;
+  editOpen(id: string, share: boolean): Promise<void>;
+  galleryList(): Promise<GalleryItem[]>;
+  galleryThumb(uri: string, changed: number): Promise<string>;
+  galleryDelete(uris: string[]): Promise<number>;
+  galleryDetails(uri: string): Promise<Record<string, string>>;
+  galleryShare(uris: string[], video: boolean): Promise<void>;
+  photoPreview(uri: string, recipe: string, side: number): Promise<string>;
+  photoSave(uri: string, recipe: string, replace: boolean, quality: number): Promise<string>;
+  photoForget(): void;
+  editExport(plan: string, options: EditOptions): Promise<string>;
+  editSync(a: string, b: string): Promise<{ offset: number; score: number }>;
+  editSaveSound(uri: string, name: string): Promise<string>;
   shapePhoto(uri: string, shape: number[], quality: number): Promise<string>;
   smoothPhoto(uri: string, strength: number, quality: number): Promise<string>;
   cropPhoto(uri: string, shape: number, quality: number): Promise<string>;
   photoSizes(front: boolean): string[];
   copyText(text: string): void;
   tick(): void;
+  screenLight(level: number): void;
   developPortrait(uri: string, quality: number, blur: number): Promise<Developed>;
   developDocument(uri: string, quality: number): Promise<Developed>;
   slowDown(uri: string, factor: number, matrix: ColorMatrix | null): Promise<string>;
@@ -67,7 +100,7 @@ type NativeModule = {
   addListener(event: 'onObs', listener: (e: ObsState | { command: string }) => void): { remove(): void };
   videoAbilities(): VideoAbilities;
   addListener(event: 'onMicrophones', listener: (e: { list: string[] }) => void): { remove(): void };
-  addListener(event: 'onSlowMotion' | 'onJoin', listener: (e: { percent: number }) => void): { remove(): void };
+  addListener(event: 'onSlowMotion' | 'onJoin' | 'onEditExport', listener: (e: { percent: number }) => void): { remove(): void };
 };
 
 export type LookViewRef = {
@@ -114,6 +147,15 @@ export const LookView: ComponentType<ViewProps & {
 
 /** The strongest zoom the back or front camera has, for example 15 for 15x. */
 export const maxZoom = bind('maxZoom');
+/** Screen brightness for this app, 0 to 1; -1 gives it back to the phone. */
+const rawScreenLight = bind('screenLight');
+export function screenLight(level: number) {
+  try {
+    rawScreenLight(level);
+  } catch {
+    // an older app build has no brightness control; the ring still shows
+  }
+}
 /** Saves a filtered copy of a photo and returns its address. Quality is 0 to 100. */
 export const applyToPhoto = bind('applyToPhoto');
 /** Saves a copy of a video with a colour matrix, face shape and skin smoothing (0 to 1). Takes a while for long clips. */
@@ -165,7 +207,8 @@ export type VideoValues = {
   size: number;
   /** Bits per second, or 0 to use `quality`. */
   bitrate?: number;
-  stabilize: boolean;
+  /** 'Off', 'Standard' or 'Cinematic'. Not for Dual Video. */
+  stabilize: string;
   /** Save the front camera the way the screen shows it. */
   mirrorFront: boolean;
   matrix: ColorMatrix | null;
@@ -344,7 +387,15 @@ export const toHeic = bind('toHeic');
 export const nativePhotoSizes = bind('photoSizes');
 export const copyText = bind('copyText');
 /** A light buzz and soft click, like a dial notch. */
-export const tick = bind('tick');
+let buzz = false;
+/** Turns the dial-notch buzz on or off for the whole app. Follows the Vibration Feedback setting; off until set. */
+export function setVibration(on: boolean) {
+  buzz = on;
+}
+/** A dial notch: a light buzz and a soft click. Does nothing while vibration is off. */
+export function tick() {
+  if (buzz) native.tick();
+}
 /** Blurs what is behind a person. `found` is false when there is nobody, and the photo stays as it was. */
 export const developPortrait = bind('developPortrait');
 /** Cuts out a page, straightens and cleans it. `found` is false when there is no page to see. */
@@ -394,4 +445,65 @@ export function watchObs(changed: (state: ObsState) => void, command?: (json: st
     else changed(e);
   });
   return () => listener.remove();
+}
+
+export type EditPlayerRef = { seek(seconds: number): Promise<void> };
+/** The live preview of a video editor project. `plan` is the text made by toPlan() in the studio. */
+export const EditPlayer: ComponentType<ViewProps & {
+  plan: string;
+  playing: boolean;
+  onTick: (e: { nativeEvent: { time: number } }) => void;
+  onEnded: () => void;
+  onFail: (e: { nativeEvent: { clip: number; sound?: number; layer?: string; message: string } }) => void;
+  ref?: Ref<EditPlayerRef>;
+}> = requireNativeView('CameraLooks', 'EditPlayer');
+
+/** Lets the user pick videos and photos, or one sound. `failed` counts files that cannot be used. */
+export const editPick = bind('editPick');
+export const editProbe = bind('editProbe');
+export const editFrames = bind('editFrames');
+/** The address of one sharp picture of a video. */
+export const editCover = bind('editCover');
+/** The loudness of a file, 10 values a second, each 0 to 1. */
+export const editWave = bind('editWave');
+/** Compares the sounds of two files. A moment is `offset` seconds later in b than in a. A `score` under about 7 is no real match. */
+export const editSync = bind('editSync');
+/** Puts a finished sound file into the phone's Music folder and gives its address. */
+export const editSaveSound = bind('editSaveSound');
+export const editVoiceStart = bind('editVoiceStart');
+/** Ends the voice recording and gives its file, or null when it was too short or is not wanted. */
+export const editVoiceStop = bind('editVoiceStop');
+export const editVoiceLevel = bind('editVoiceLevel');
+/** Makes the editor's fonts known as "studio-<family>" and gives the families that this phone has. */
+export const editFonts = bind('editFonts');
+/** Stops a running export. Its promise then fails with "Cancelled" and no file is left. */
+export const editCancel = bind('editCancel');
+/** Opens or shares a video of the gallery, or any file by its content address. */
+export const editOpen = bind('editOpen');
+
+/** A photo or video this app put in the phone's gallery. `changed` is in seconds; `takenAt` in milliseconds. */
+export type GalleryItem = {
+  id: string; uri: string; type: 'photo' | 'video'; name: string; takenAt: number; changed: number;
+  width: number; height: number; bytes: number; mime: string; folder: string | null; seconds: number;
+};
+export const galleryList = bind('galleryList');
+/** A small picture of an item, as a file address. */
+export const galleryThumb: (uri: string, changed: number) => Promise<string> = bind('galleryThumb');
+/** Deletes for good; gives how many could not be deleted. */
+export const galleryDelete: (uris: string[]) => Promise<number> = bind('galleryDelete');
+export const galleryDetails: (uri: string) => Promise<Record<string, string>> = bind('galleryDetails');
+export const galleryShare: (uris: string[], video: boolean) => Promise<void> = bind('galleryShare');
+/** The edited photo, small, as a file address. `recipe` is the JSON of PhotoRecipe (photoRecipe.ts). */
+export const photoPreview: (uri: string, recipe: string, side: number) => Promise<string> = bind('photoPreview');
+/** Saves the edited photo as a copy, or over the old one, and gives its address. */
+export const photoSave: (uri: string, recipe: string, replace: boolean, quality: number) => Promise<string> = bind('photoSave');
+export const photoForget: () => void = bind('photoForget');
+/** Makes the video, or only its sound, and gives the file. */
+export async function editExport(plan: string, options: EditOptions, onPercent: (percent: number) => void) {
+  const listener = native.addListener('onEditExport', (e) => onPercent(e.percent));
+  try {
+    return await bind('editExport')(plan, options);
+  } finally {
+    listener.remove();
+  }
 }

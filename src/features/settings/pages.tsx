@@ -174,9 +174,8 @@ const FORMAT_INFO: Record<string, string> = {
 };
 const SHAKE: Record<string, [number, string]> = {
   Off: [9, 'Every shake shows'],
-  Standard: [5, 'Steadies small shakes'],
-  Auto: [4, 'The phone decides'],
-  Cinematic: [1, 'Smoothest, crops a little'],
+  Standard: [3, 'For standing. Crops a little'],
+  Cinematic: [1, 'For walking. Crops more'],
 };
 const MODE_LABELS: Record<ThemeMode, string> = { system: 'System', light: 'Light', dark: 'Dark' };
 
@@ -287,7 +286,7 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
     },
     photoResolution: {
       title: 'Photo Resolution',
-      description: 'More megapixels keep more detail for cropping, but make bigger files. Only sizes this phone supports are shown.',
+      description: 'More megapixels keep more detail for cropping, but make bigger files. In the dark, with the torch or a focus lock, or zoomed past 2×, 50MP is saved at the normal size, which looks better or keeps your settings. Only sizes this phone supports are shown.',
       choices: photoSizes.map((p) => ({
         value: p.label,
         label: p.label,
@@ -448,7 +447,7 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
     },
     stabilization: {
       title: 'Stabilization',
-      description: 'Smooths out hand shake in videos. The dots show the path a shaky hand leaves.',
+      description: 'Smooths out hand shake in Video, Vlog, Video Portrait and Image Background. It cuts the edges to make room, which makes 4K videos a little softer. It cannot remove blur in dim light. The dots show the path a shaky hand leaves.',
       choices: STABILIZATION.map((v) => ({ value: v, label: v, hint: SHAKE[v][1], preview: <ShakePreview amount={SHAKE[v][0]} /> })),
       value: s.stabilization,
       valueLabel: s.stabilization,

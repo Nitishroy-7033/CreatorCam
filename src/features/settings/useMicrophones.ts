@@ -40,6 +40,6 @@ export function phoneVideo(): VideoAbilities {
     abilities ??= videoAbilities();
     return abilities;
   } catch {
-    return { fps: [30], clean: false, rates: {} }; // an app built before this existed
+    return { fps: [30], clean: false, steady: false, rates: {} }; // an app built before this existed
   }
 }

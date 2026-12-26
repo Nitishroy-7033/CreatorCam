@@ -5,6 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.PointF
 import android.graphics.SurfaceTexture
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureResult
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
@@ -129,6 +135,8 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   @Volatile var tools = ProTools()
   /** Called on the engine's thread about 8 times a second with 64 counts, dark to bright, while the histogram is on. */
   var onHistogram: (IntArray) -> Unit = {}
+  /** Stabilization: the share of the picture cut away on each side to make room for it. 0 turns it off. */
+  @Volatile var steady = 0f
   /** Blur behind a person, 0 to 1. Null turns the person finder off. */
   @Volatile var blur: Float? = null
   /** Called on the engine's thread with the first picture of each camera. */
@@ -162,6 +170,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   private lateinit var maskStep: Program
   private lateinit var discStep: Program
   private lateinit var toolStep: Program
+  private lateinit var calmStep: Program
   private var seen: Canvas? = null // a copy of what the screen shows, for the screen-only helpers
   private var tiny: Canvas? = null // the screen made very small, to count brightness
   private var toolFrames = 0
@@ -232,6 +241,146 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   private var cutX = 1f
   private var cutY = 1f
 
+  // ---------------------------------------------------------------- stabilization
+
+  private val shake = ShakePath()
+  private val sensors by lazy { app.getSystemService(SensorManager::class.java) }
+  private var feeling = false // whether the gyroscope is on
+  private var gyroGap = Long.MIN_VALUE
+  /** The corrections for the newest picture of the first camera, or null when stabilization is off. */
+  private var fixes: FloatArray? = null
+
+  /** What the lens and the sensor of a camera are like. */
+  private class Lens(val focal: Double, val shape: Double, val width: Int)
+  @Volatile private var lens: Lens? = null
+  @Volatile private var exposure = 0L
+  @Volatile private var skew = 0L
+  @Volatile private var iso = 0
+  @Volatile private var zoom = 1.0
+
+  /** Call this before a camera is bound, or its pictures cannot be stabilized. */
+  fun setLens(camera: (CameraCharacteristics.Key<*>) -> Any?) {
+    val focal = (camera(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) as? FloatArray)?.firstOrNull()
+    val chip = camera(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) as? android.util.SizeF
+    val area = camera(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) as? android.graphics.Rect
+    zoom = 1.0
+    lens = if (focal == null || chip == null || area == null) null
+      else Lens(focal.toDouble() / chip.width, area.height().toDouble() / area.width(), area.width())
+  }
+
+  /** Call this with every result of the first camera. */
+  fun taken(result: CaptureResult) {
+    result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { exposure = it }
+    result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW)?.let { skew = it }
+    result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { iso = it * (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100 }
+    val part = result.get(CaptureResult.SCALER_CROP_REGION)?.width() ?: return
+    val ratio = if (Build.VERSION.SDK_INT >= 30) result.get(CaptureResult.CONTROL_ZOOM_RATIO) ?: 1f else 1f
+    zoom = maxOf(1.0, ratio.toDouble() * (lens?.width ?: part) / part)
+  }
+
+  private val gyroscope = object : SensorEventListener {
+    override fun onSensorChanged(e: SensorEvent) {
+      val now = System.nanoTime()
+      if (gyroGap == Long.MIN_VALUE) gyroGap = clockGap(e.timestamp, now)
+      shake.turned(e.timestamp - gyroGap, e.values[0], e.values[1], e.values[2])
+    }
+
+    override fun onAccuracyChanged(s: Sensor?, a: Int) = Unit
+  }
+
+  /** The gyroscope goes off by itself when no pictures come any more. */
+  private val restGyro = Runnable { feel(false) }
+
+  private fun feel(on: Boolean) {
+    if (on == feeling) return
+    feeling = on
+    if (on) sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sensors.registerListener(gyroscope, it, 5000, handler) }
+    else sensors.unregisterListener(gyroscope)
+    shake.forget()
+  }
+
+  /** Works out how the picture taken at `time` has to be moved. */
+  private fun steadyFrame(from: Input, time: Long) {
+    val lens = lens
+    if (steady <= 0f || dual != null || lens == null) {
+      fixes = null
+      handler.removeCallbacks(restGyro)
+      feel(false)
+      return
+    }
+    feel(true)
+    handler.removeCallbacks(restGyro)
+    handler.postDelayed(restGyro, 2000)
+    val short = from.size.height.toDouble() / from.size.width
+    // Video uses only the middle lines of the sensor, and fewer when zoomed in.
+    val part = minOf(1.0, short / lens.shape) / zoom
+    shake.margin = steady.toDouble()
+    val turn = from.turn
+    fixes = shake.correct(
+      Shot(
+        time + shift, exposure, (skew * part).toLong(), (skew * (1 - part) / 2).toLong(), lens.focal * zoom, short, from.front,
+        turn[1].toDouble(), turn[5].toDouble(), turn[13].toDouble(),
+      ),
+    )
+  }
+
+  /** For tests: moves the time of the pictures against the gyroscope, in nanoseconds. */
+  @Volatile internal var shift = 0L
+  /** For tests: when a picture went to the stream, and when it was taken. */
+  @Volatile internal var onStreamed: ((Long, Long) -> Unit)? = null
+
+  private fun setFixes(step: Program, from: Input?) {
+    val list = fixes?.takeIf { from != null && from === input }
+    GLES20.glUniform1i(step["uSteady"], if (list == null) 0 else 1)
+    if (list != null) GLES20.glUniformMatrix3fv(step["uFixes"], ShakePath.LINES, false, list, 0)
+  }
+
+  // ---------------------------------------------------------------- less grain
+
+  /** Off only in tests, to compare. */
+  @Volatile internal var calms = true
+  /** The largest video, by its short side, that is cleaned. */
+  @Volatile internal var calmLimit = 1080
+  private var clean: Canvas? = null // the newest camera picture with less grain, before any look
+  private var cleanBefore: Canvas? = null
+  private var cleanOf: Input? = null // the camera `clean` came from. Null when it is not in use.
+
+  /**
+   * In dim light every picture is full of grain, but the grain is different in each one while the scene is not. So the
+   * new picture is mixed with the ones before it, wherever nothing moved. In good light there is no grain to remove and
+   * this step is left out. Also left out above 1080p, where it takes too long for 30 pictures a second.
+   */
+  private fun calm(from: Input) {
+    val grain = iso
+    if (!calms || grain < LEAST_GRAIN || dual != null || size.width > calmLimit) {
+      cleanOf = null
+      return
+    }
+    val old = clean
+    val target = cleanBefore ?: canvas(size.width, size.height, fine = true)
+    into(target)
+    val step = calmStep
+    step.use()
+    step.texture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, from.texture)
+    step.extra("uBefore", 1, old?.texture ?: 0)
+    val share = ((grain - LEAST_GRAIN).toFloat() / (MUCH_GRAIN - LEAST_GRAIN)).coerceIn(0f, 1f)
+    GLES20.glUniform1f(step["uKeep"], if (old == null || cleanOf !== from) 0f else 0.5f + 0.32f * share)
+    // Measured on the TECNO LJ7: about 3.7 of 255 at ISO 6000. It grows with the root of the ISO.
+    GLES20.glUniform1f(step["uGrain"], 3.7f / 255 * kotlin.math.sqrt(minOf(grain, 12800) / 6000f))
+    GLES20.glUniformMatrix4fv(step["uTurn"], 1, false, from.turn, 0)
+    val have = from.size.height.toFloat() / from.size.width
+    val want = size.width.toFloat() / size.height
+    GLES20.glUniform2f(step["uPart"], minOf(1f, want / have), minOf(1f, have / want))
+    setFixes(step, from)
+    // The calm path moves too, when the camera follows something. Without stabilization this is not known.
+    GLES20.glUniformMatrix3fv(step["uMoved"], 1, false, shake.moved?.takeIf { fixes != null } ?: STAYS, 0)
+    GLES20.glUniform2f(step["uTexel"], 1f / size.width, 1f / size.height)
+    step.draw()
+    clean = target
+    cleanBefore = old ?: canvas(size.width, size.height, fine = true)
+    cleanOf = from
+  }
+
   // ---------------------------------------------------------------- live stream (OBS)
 
   private var stream: Output? = null
@@ -279,6 +428,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       else drawCamera(boxed, Draw(out.width, out.height, cut(fileTurn(held, false)), size.height.toFloat(), done,
         flipX = unmirror && held % 180 == 0, flipY = unmirror && held % 180 != 0))
       EGLExt.eglPresentationTimeANDROID(display, out.surface, now)
+      onStreamed?.invoke(now, lastTime)
       EGL14.eglSwapBuffers(display, out.surface)
     } finally {
       cutX = keepX
@@ -341,6 +491,8 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   fun release() {
     if (latest === this) latest = null
     handler.post {
+      handler.removeCallbacks(restGyro)
+      feel(false)
       stopped = true
       segmenter?.close()
       segmenter = null
@@ -431,21 +583,25 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     from.source.getTransformMatrix(from.turn)
     val now = System.nanoTime()
     // Some cameras count time while the phone sleeps and some do not. Sound uses System.nanoTime, so frames must too.
-    if (from.clockGap == Long.MIN_VALUE) {
-      val other = SystemClock.elapsedRealtimeNanos() - now
-      val stamp = from.source.timestamp
-      from.clockGap = if (abs(stamp - now) <= abs(stamp - other - now)) 0L else other
-    }
+    if (from.clockGap == Long.MIN_VALUE) from.clockGap = clockGap(from.source.timestamp, now)
     if (from.frames++ == 0) {
       Log.i(TAG, "first camera: first picture, dual=${dual != null}")
       if (heldSince != 0L) {
         Log.i(TAG, "camera swapped in ${(now - heldSince) / 1_000_000} ms")
         fadeSince = now
       }
+      shake.forget()
       onFirstFrame()
     }
     lastTime = from.source.timestamp - from.clockGap
+    steadyFrame(from, lastTime)
     show(from, lastTime)
+  }
+
+  /** What to take off a time stamp to get System.nanoTime. */
+  private fun clockGap(stamp: Long, now: Long): Long {
+    val other = SystemClock.elapsedRealtimeNanos() - now
+    return if (abs(stamp - now) <= abs(stamp - other - now)) 0L else other
   }
 
   /** One picture for the file and the screen. Without a camera (`from` is null) it is the held one. */
@@ -459,6 +615,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     val look = look
     val shape = look.shape?.takeIf { it.any }
     if (from != null) {
+      calm(from)
       if (shape != null) lookForFace(from) else face = null
       if (blur != null) lookForPerson(from) else person = 0f
     }
@@ -742,8 +899,16 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       GLES20.glUniform3f(step["uLutScale"], 1 / (table.to[0] - table.from[0]), 1 / (table.to[1] - table.from[1]), 1 / (table.to[2] - table.from[2]))
     }
 
-    val spread = if (from == null) 0f else spread(maxOf(from.size.width, from.size.height) / long)
-    GLES20.glUniform2f(step["uSpread"], spread / size.width, spread / size.height)
+    setFixes(step, from)
+    val shows = if (fixes != null && from === input) 1 - 2 * steady else 1f // the share of the camera picture that is left
+    val calmed = clean?.takeIf { from != null && from === cleanOf && from === input }
+    GLES20.glUniform1i(step["uCalmed"], if (calmed == null) 0 else 1)
+    step.extra("uClean", 9, calmed?.texture ?: 0)
+    val spread = if (from == null) 0f else if (calmed != null) spread(calmed.height / long)
+      else spread(maxOf(from.size.width, from.size.height) * shows / long)
+    if (calmed != null) GLES20.glUniform2f(step["uSpread"], spread / calmed.width, spread / calmed.height)
+    else if (from != null) GLES20.glUniform2f(step["uSpread"], spread / from.size.height, spread / from.size.width)
+    else GLES20.glUniform2f(step["uSpread"], 0f, 0f)
     val m = if (draw.plain) PLAIN else look.matrix ?: PLAIN
     GLES20.glUniformMatrix3fv(step["uColour"], 1, false, floatArrayOf(m[0], m[5], m[10], m[1], m[6], m[11], m[2], m[7], m[12]), 0)
     GLES20.glUniform3f(step["uAdd"], m[4] / 255f, m[9] / 255f, m[14] / 255f)
@@ -859,6 +1024,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     val have = from.size.height.toFloat() / from.size.width
     val want = size.width.toFloat() / size.height
     GLES20.glUniform2f(maskStep["uPart"], minOf(1f, want / have), minOf(1f, have / want))
+    setFixes(maskStep, from)
     GLES20.glUniform2f(maskStep["uTexel"], 1f / seenIn!!.width, 1f / seenIn!!.height)
     maskStep.draw()
 
@@ -1060,6 +1226,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     maskStep = Program(MASK)
     discStep = Program(DISC)
     toolStep = Program(TOOLS)
+    calmStep = Program(CALM)
   }
 
   /** The context needs some surface to be current, also when there is no screen or file to draw on. */
@@ -1083,11 +1250,14 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   private fun dropCanvases() {
     if (display == EGL14.EGL_NO_DISPLAY) return
     idleNow()
-    for (c in listOfNotNull(seen, tiny, first, second, small, still, stillSmall, stillSoft, asked, seenIn, fine, low, far, farRough, otherPicture)) {
+    for (c in listOfNotNull(seen, tiny, first, second, small, still, stillSmall, stillSoft, asked, seenIn, fine, low, far, farRough, otherPicture, clean, cleanBefore)) {
       GLES20.glDeleteFramebuffers(1, intArrayOf(c.frame), 0)
       GLES20.glDeleteTextures(1, intArrayOf(c.texture), 0)
     }
     seen = null
+    clean = null
+    cleanBefore = null
+    cleanOf = null
     tiny = null
     first = null
     otherPicture = null
@@ -1109,12 +1279,14 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     face = null
   }
 
-  private fun canvas(width: Int, height: Int): Canvas {
+  /** `fine` keeps four times as many steps between dark and bright, for pictures that are mixed again and again. */
+  private fun canvas(width: Int, height: Int, fine: Boolean = false): Canvas {
     val ids = IntArray(2)
     GLES20.glGenTextures(1, ids, 0)
     GLES20.glGenFramebuffers(1, ids, 1)
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
-    GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+    if (fine) GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGB10_A2, width, height, 0, GLES20.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, null)
+    else GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
     smoothEdges(GLES20.GL_TEXTURE_2D)
     GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, ids[1])
     GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, ids[0], 0)
@@ -1197,7 +1369,14 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     @Volatile var latest: VideoEngine? = null
       private set
     private const val TAG = "VideoEngine"
+
+    /** Stabilization needs a gyroscope. */
+    fun canSteady(context: Context) = context.getSystemService(SensorManager::class.java)?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
     val SAME = FloatArray(16) { if (it % 5 == 0) 1f else 0f }
+    private val STAYS = FloatArray(9) { if (it % 4 == 0) 1f else 0f }
+    /** Below this ISO the grain cannot be seen, and from MUCH_GRAIN on it is removed as strongly as possible. */
+    private const val LEAST_GRAIN = 400
+    private const val MUCH_GRAIN = 2000
     val PLAIN = FloatArray(20) { if (it % 6 == 0) 1f else 0f }
 
     const val HIST_W = 64
@@ -1258,6 +1437,24 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     """
 
     /**
+     * Stabilization: from a place in the finished picture to the one in the camera picture. The middle correction
+     * tells which sensor line that is, and then that line's own correction is used.
+     */
+    const val STEADY = """
+      uniform int uSteady;
+      uniform mat3 uFixes[8];
+      vec2 steady(vec2 at) {
+        if (uSteady == 0) return at;
+        vec3 p = vec3(at, 1.0);
+        vec3 q = 0.5 * (uFixes[3] + uFixes[4]) * p;
+        float line = clamp((uTurn * vec4(q.xy / q.z, 0.0, 1.0)).y, 0.0, 1.0) * 7.0;
+        int i = int(min(line, 6.0));
+        q = (uFixes[i] + (uFixes[i + 1] - uFixes[i]) * (line - float(i))) * p;
+        return q.xy / q.z;
+      }
+    """
+
+    /**
      * Draws the finished picture in one go. In order: where this point is in the camera picture (box, face warps), the
      * camera or the held picture there, the blurred background, imported colours, the colour matrix, skin smoothing,
      * and last the picture behind the box.
@@ -1275,6 +1472,8 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       uniform sampler2D uMask;
       uniform sampler2D uFar;
       uniform sampler3D uLut;
+      uniform sampler2D uClean;
+      uniform int uCalmed;
       uniform int uSmooths;
       uniform mat4 uTurn;
       uniform mat4 uPlace;
@@ -1306,8 +1505,10 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       in vec2 vAt;
       out vec4 result;
 
+      $STEADY
+
       vec3 camera(vec2 at) {
-        at = (at - 0.5) * uPart + 0.5;
+        if (uCalmed == 1) return texture(uClean, at).rgb;
         return texture(uPicture, (uTurn * vec4(at, 0.0, 1.0)).xy).rgb;
       }
 
@@ -1352,10 +1553,11 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
         }
         vec3 rgb = vec3(0.0);
         if (uStay < 1.0) {
-          if (uSpread.x == 0.0) rgb = camera(at);
+          vec2 from = uCalmed == 1 ? at : steady((at - 0.5) * uPart + 0.5);
+          if (uSpread.x == 0.0) rgb = camera(from);
           else {
             vec2 other = vec2(uSpread.x, -uSpread.y);
-            rgb = 0.25 * (camera(at + uSpread) + camera(at - uSpread) + camera(at + other) + camera(at - other));
+            rgb = 0.25 * (camera(from + uSpread) + camera(from - uSpread) + camera(from + other) + camera(from - other));
           }
         }
         float near = 1.0;
@@ -1374,6 +1576,55 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       }
     """
 
+    /**
+     * Mixes the new picture with the cleaned one before it. Whether something moved is judged by the average of nine
+     * points around, because single points differ by their grain alone. What is taken from before may not leave the
+     * range of colours the new picture has here, so fine patterns that move leave no trail.
+     */
+    const val CALM = """#version 300 es
+      #extension GL_OES_EGL_image_external_essl3 : require
+      precision highp float;
+      uniform samplerExternalOES uPicture;
+      uniform sampler2D uBefore;
+      uniform mat4 uTurn;
+      uniform vec2 uPart;
+      uniform mat3 uMoved;
+      uniform vec2 uTexel;
+      uniform float uKeep;
+      uniform float uGrain;
+      in vec2 vAt;
+      out vec4 result;
+      $STEADY
+      vec3 camera(vec2 at) {
+        return texture(uPicture, (uTurn * vec4(steady((at - 0.5) * uPart + 0.5), 0.0, 1.0)).xy).rgb;
+      }
+      void main() {
+        vec3 now = camera(vAt);
+        result = vec4(now, 1.0);
+        if (uKeep <= 0.0) return;
+        vec3 q = uMoved * vec3(vAt, 1.0);
+        vec2 old = q.xy / q.z;
+        if (old != clamp(old, 0.0, 1.0)) return;
+        vec3 before = texture(uBefore, old).rgb;
+        vec3 low = now;
+        vec3 high = now;
+        vec3 change = now - before;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+          if (x == 0 && y == 0) continue;
+          vec2 off = vec2(x, y) * 2.5 * uTexel;
+          vec3 c = camera(vAt + off);
+          low = min(low, c);
+          high = max(high, c);
+          change += c - texture(uBefore, old + off).rgb;
+        }
+        change /= 9.0;
+        float much = max(abs(dot(change, vec3(0.2126, 0.7152, 0.0722))), 0.5 * max(abs(change.r), max(abs(change.g), abs(change.b))));
+        float still = 1.0 - smoothstep(uGrain, 2.5 * uGrain, much);
+        before = clamp(before, low - 0.5 * uGrain, high + 0.5 * uGrain);
+        result = vec4(mix(now, before, uKeep * still), 1.0);
+      }
+    """
+
     /** Pulls the small person mask onto the edges of the newest picture. */
     const val MASK = """#version 300 es
       #extension GL_OES_EGL_image_external_essl3 : require
@@ -1386,8 +1637,9 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       uniform vec2 uTexel;
       in vec2 vAt;
       out vec4 result;
+      $STEADY
       void main() {
-        vec2 at = (vAt - 0.5) * uPart + 0.5;
+        vec2 at = steady((vAt - 0.5) * uPart + 0.5);
         vec3 here = texture(uPicture, (uTurn * vec4(at, 0.0, 1.0)).xy).rgb;
         float sum = 0.0;
         float total = 0.0;
