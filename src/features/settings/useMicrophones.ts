@@ -14,6 +14,7 @@ export function micInfo(key: string): { kind: string; label: string; hint: strin
   if (kind === 'phone') return { kind, label: 'Phone', hint: 'Built in' };
   if (kind === 'wired') return { kind, label: 'Wired headset', hint: 'Plugged in' };
   if (kind === 'usb') return { kind, label: name || 'USB microphone', hint: 'USB' };
+  if (kind === 'remote') return { kind, label: name || 'Other phone', hint: 'Wireless · Wi‑Fi' };
   return { kind, label: name || 'Bluetooth headset', hint: 'Bluetooth: call quality, less clear' };
 }
 

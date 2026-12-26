@@ -17,6 +17,7 @@ export function canSaveHeic() {
 
 /** Bits of video per second with these settings, or 0 when the phone does not say. */
 function videoBits(s: Settings) {
+  if (s.videoBitrate !== 'Auto') return Number(s.videoBitrate) * 1_000_000;
   const side = s.videoResolution === '4K' ? '2160' : s.videoResolution.replace('p', '');
   return (phoneVideo().rates[side] ?? 0) * (VIDEO_QUALITY[s.videoQuality] ?? 1);
 }

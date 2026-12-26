@@ -34,7 +34,14 @@ import {
   ZapOff,
   Mic,
   MicOff,
+  ScrollText,
+  BarChart3,
+  Focus as FocusIcon,
+  Rows3,
 } from 'lucide-react-native';
+import { Histogram, pushHistogram } from './components/Histogram';
+import { ScriptSheet } from '../teleprompter/ScriptSheet';
+import { TeleprompterOverlay } from '../teleprompter/TeleprompterOverlay';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -82,6 +89,7 @@ import {
 } from '../../../modules/camera-looks/index';
 import { MicMeter } from './components/MicMeter';
 import { RecTimer } from './components/RecTimer';
+import { ShutterSpinner } from './components/ShutterSpinner';
 import { AnimatedIcon, type IconMotion } from '../../components/AnimatedIcon';
 import { BeautyPanel, BeautySlider } from './components/BeautyPanel';
 import { FilterPanel } from './components/FilterPanel';
@@ -99,7 +107,7 @@ import { ModeEditor } from './components/ModeEditor';
 import { createZoomStore } from './components/zoomStore';
 import { CurvedCorners } from './components/CurvedTop';
 import type { PermissionItem, PermissionKey } from '../permissions/useAppPermissions';
-import { focusHex, GRID_STYLES, MIC_VOLUME, STOP_AFTER, useCameraSettings, VIDEO_QUALITY, VIDEO_RESOLUTIONS } from '../settings/CameraSettings';
+import { focusHex, GRID_STYLES, MIC_VOLUME, peakHex, STOP_AFTER, useCameraSettings, VIDEO_QUALITY, VIDEO_RESOLUTIONS } from '../settings/CameraSettings';
 import { BEAUTY_CONTROLS, beautyMatrix, type BeautyKey, isBeautyOn, shapeAmounts, useBeauty } from './data/beauty';
 import { type Adjust, adjustMatrix, combine, FILTER_NAMES, NO_ADJUST } from './data/filters';
 import { cleanModes, findMode } from './data/modes';
@@ -174,6 +182,8 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   /** Normal video modes: the clip was stopped to change mute, and the next one starts right away. */
   const restartRef = useRef(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [scriptOpen, setScriptOpen] = useState(false);
+  const [takeNumber, setTakeNumber] = useState(0); // goes up at each recording start and stop, so the script goes back to the top
   const [countdown, setCountdown] = useState<number | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [filter, setFilter] = useState('Original');
@@ -408,6 +418,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       cut: vlogFormat?.cut ?? cut,
       hevc: vlogFormat?.hevc ?? settings.videoFormat === 'H.265',
       quality: VIDEO_QUALITY[settings.videoQuality] ?? 1,
+      bitrate: settings.videoBitrate === 'Auto' ? 0 : Number(settings.videoBitrate) * 1_000_000,
       fps: vlogFormat ? (vlogFormat.fps ?? 30) : settings.videoFps,
       mic: settings.microphone,
       gain: MIC_VOLUME[settings.micVolume] ?? 1,
@@ -425,7 +436,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       smooth,
       shape,
     }),
-    [vlogFormat, videoResolution, cut, settings.videoFormat, settings.videoQuality, settings.videoFps, settings.microphone, settings.micVolume, settings.noiseReduction, settings.stereoSound, settings.stopAfter, settings.keepAwake, settings.stabilization, settings.mirrorFront, look, lut, lutAmount, smooth, shape, isBackdrop, backdrop.kind, backdrop.picture],
+    [vlogFormat, videoResolution, cut, settings.videoFormat, settings.videoQuality, settings.videoBitrate, settings.videoFps, settings.microphone, settings.micVolume, settings.noiseReduction, settings.stereoSound, settings.stopAfter, settings.keepAwake, settings.stabilization, settings.mirrorFront, look, lut, lutAmount, smooth, shape, isBackdrop, backdrop.kind, backdrop.picture],
   );
   // Flash "On" keeps the light burning, in photo and video. The front camera has no light, so it flashes the normal way.
   const torch = flash === 'on' && facing === 'back';
@@ -449,6 +460,20 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   goToRef.current = goTo;
   const moreIndexRef = useRef(moreIndex);
   moreIndexRef.current = moreIndex;
+  // Zebra, peaking and the histogram: video modes only, as they are drawn by the video engine.
+  const proTools = useMemo(
+    () => ({
+      zebra: liveLook && settings.zebra,
+      peaking: liveLook && settings.peaking,
+      peak: peakHex(settings.peakColor),
+      histogram: liveLook && settings.histogram,
+    }),
+    [liveLook, settings.zebra, settings.peaking, settings.peakColor, settings.histogram],
+  );
+  useEffect(() => {
+    // Also on stop, so the script is back at the top while waiting for the next take.
+    setTakeNumber((n) => n + 1);
+  }, [isRecording]);
   const recordingRef = useRef(isRecording);
   recordingRef.current = isRecording;
   const isPausedRef = useRef(isPaused);
@@ -923,6 +948,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       studio.current?.placeBox(x, y, w).catch(() => {}); // an app built before this mode existed has no placeBox
       setStudioReadyKey((k) => k + 1);
     }
+    else if (event.kind === 'histogram') pushHistogram(event.bins);
     else if (event.kind === 'hint') setHint(event.message);
     else if (event.kind === 'notice') showToast('warning', event.message);
     else if (event.kind === 'length') setLapse(event.value);
@@ -1278,6 +1304,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
                 speed={speeds['Time Lapse']}
                 video={liveLook ? videoValues : undefined}
                 stamp={stamp || null}
+                tools={proTools}
                 onStudio={(e) => onStudio(e.nativeEvent)}
               />
               </Animated.View>
@@ -1427,6 +1454,25 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
 
       {/* White flash when a photo is taken */}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.flash, { opacity: flashOpacity }]} />
+
+      {!onMorePage && proTools.histogram && (
+        <Histogram top={(fullView ? insets.top + 8 : Math.max(frame.top, insets.top + TOP_BAR_HEIGHT)) + (settings.prompterOn ? 290 : 48)} right={12} />
+      )}
+
+      {/* Teleprompter: a view over the camera, so it is never in the saved video. */}
+      {!onMorePage && liveLook && settings.prompterOn && !filterOpen && !beautyOpen && (
+        <TeleprompterOverlay
+          script={settings.prompterScript}
+          speed={settings.prompterSpeed}
+          size={settings.prompterSize}
+          mirror={settings.prompterMirror}
+          manual={settings.prompterManual}
+          running={isRecording && !isPaused}
+          restartKey={takeNumber}
+          top={(fullView ? insets.top + 8 : Math.max(frame.top, insets.top + TOP_BAR_HEIGHT)) + 48}
+          onEdit={() => setScriptOpen(true)}
+        />
+      )}
 
       {/* Top bar: the only row at the top. While recording it shows just the timer. */}
       {!onMorePage && (
@@ -1684,19 +1730,22 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
           <Pressable
             onPress={handleShutter}
             disabled={onMorePage || isScan}
-            style={onMorePage || isScan ? styles.hidden : taking && styles.busy}
+            style={onMorePage || isScan ? styles.hidden : undefined} // while taking, the spinning ring shows it is busy
             onPressIn={() => spring(shutterScale, 0.9).start()}
             onPressOut={() => spring(shutterScale, 1).start()}
           >
             <Animated.View style={[styles.shutterOuter, { transform: [{ scale: shutterScale }] }]}>
               <Animated.View
                 style={{
+                  // Photo: orange circle. Video: red circle, the same size (a small dot looked like recording). A red square while recording.
                   width: isRecording ? 28 : 62,
                   height: isRecording ? 28 : 62,
                   borderRadius: isRecording ? 7 : 31,
                   backgroundColor: innerColor,
+                  opacity: taking ? 0.6 : 1,
                 }}
               />
+              {taking && <ShutterSpinner color={isVideo ? '#FF3B30' : ACCENT} />}
             </Animated.View>
           </Pressable>
 
@@ -1855,6 +1904,29 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
               }}
             />
           )}
+          {liveLook && (
+            <QuickTile
+              icon={ScrollText}
+              name="Teleprompter"
+              value={onOff(settings.prompterOn)}
+              on={settings.prompterOn}
+              motion="nod"
+              onPress={() => {
+                settings.set('prompterOn', !settings.prompterOn);
+                if (!settings.prompterOn && !settings.prompterScript.trim()) {
+                  setSheet(null);
+                  setScriptOpen(true);
+                }
+              }}
+            />
+          )}
+          {liveLook && (
+            <>
+              <QuickTile icon={Rows3} name="Zebra" value={onOff(settings.zebra)} on={settings.zebra} motion="wiggle" onPress={() => settings.set('zebra', !settings.zebra)} />
+              <QuickTile icon={FocusIcon} name="Peaking" value={onOff(settings.peaking)} on={settings.peaking} motion="nod" onPress={() => settings.set('peaking', !settings.peaking)} />
+              <QuickTile icon={BarChart3} name="Histogram" value={onOff(settings.histogram)} on={settings.histogram} motion="nod" onPress={() => settings.set('histogram', !settings.histogram)} />
+            </>
+          )}
           <QuickTile
             icon={settings.shutterSound ? Volume2 : VolumeX}
             name="Sound"
@@ -1880,6 +1952,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       </Sheet>
 
       {vlogPlayer !== null && <VlogPlayer vlog={vlog} start={vlogPlayer} onClose={closeVlogPlayer} />}
+      <ScriptSheet visible={scriptOpen} onClose={() => setScriptOpen(false)} />
       <ModeEditor visible={modesOpen} onClose={() => setModesOpen(false)} />
       <ToastHost top={Math.max(frame.top, insets.top + TOP_BAR_HEIGHT) + 10} />
     </View>

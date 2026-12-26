@@ -47,6 +47,19 @@ class VideoLook(
 )
 
 /**
+ * Helpers drawn only on the screen, never into the file. `peak` is the colour sharp edges get, as red, green, blue
+ * from 0 to 1.
+ */
+class ProTools(
+  val zebra: Boolean = false,
+  val peaking: Boolean = false,
+  val peak: FloatArray = floatArrayOf(1f, 0.23f, 0.19f),
+  val histogram: Boolean = false,
+) {
+  val any get() = zebra || peaking || histogram
+}
+
+/**
  * Image Background: the camera sits in a shape on top of a picture. The place is the middle of the shape, as shares of
  * the whole 16:9 picture with y going down. `width` is a share of the picture's width.
  */
@@ -111,6 +124,10 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     }
     Unit
   }
+  /** Zebra, focus peaking and the histogram: screen only. */
+  @Volatile var tools = ProTools()
+  /** Called on the engine's thread about 8 times a second with 64 counts, dark to bright, while the histogram is on. */
+  var onHistogram: (IntArray) -> Unit = {}
   /** Blur behind a person, 0 to 1. Null turns the person finder off. */
   @Volatile var blur: Float? = null
   /** Called on the engine's thread with the first picture of each camera. */
@@ -143,6 +160,10 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   private lateinit var copyStep: Program
   private lateinit var maskStep: Program
   private lateinit var discStep: Program
+  private lateinit var toolStep: Program
+  private var seen: Canvas? = null // a copy of what the screen shows, for the screen-only helpers
+  private var tiny: Canvas? = null // the screen made very small, to count brightness
+  private var toolFrames = 0
 
   private class Output(val surface: EGLSurface, val width: Int, val height: Int)
   private class Canvas(val texture: Int, val frame: Int, val width: Int, val height: Int)
@@ -419,6 +440,8 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       val turn = fill(it)
       if (simple && it.width <= done!!.height) copy(done, it, turn, it.height / turn[5])
       else drawCamera(boxed, Draw(it.width, it.height, turn, it.height / turn[5], done))
+      val tools = tools
+      if (tools.any) drawTools(it, tools)
       EGL14.eglSwapBuffers(display, it.surface)
     }
     if (Build.VERSION.SDK_INT >= 31) hint?.reportActualWorkDuration(System.nanoTime() - began)
@@ -428,6 +451,64 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
         Log.i(TAG, "each picture took ${spent / 60_000} us")
         spent = 0
       }
+    }
+  }
+
+  /**
+   * The screen-only helpers. What was just drawn on the screen is copied, then zebra stripes and edge colour are laid
+   * over it. The file was already written above, so nothing here can get into it.
+   */
+  private fun drawTools(to: Output, tools: ProTools) {
+    // Not `run {}` here: in this class that name posts the block to the engine thread.
+    var copy = seen
+    if (copy == null || copy.width != to.width || copy.height != to.height) {
+      copy?.let { old ->
+        GLES20.glDeleteFramebuffers(1, intArrayOf(old.frame), 0)
+        GLES20.glDeleteTextures(1, intArrayOf(old.texture), 0)
+      }
+      copy = canvas(to.width, to.height)
+      seen = copy
+    }
+    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, copy.texture)
+    GLES20.glCopyTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, 0, 0, to.width, to.height)
+
+    if (tools.zebra || tools.peaking) {
+      GLES20.glViewport(0, 0, to.width, to.height)
+      GLES20.glEnable(GLES20.GL_BLEND)
+      GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+      toolStep.use()
+      toolStep.texture(GLES20.GL_TEXTURE_2D, copy.texture)
+      GLES20.glUniform1i(toolStep["uZebra"], if (tools.zebra) 1 else 0)
+      GLES20.glUniform1i(toolStep["uPeak"], if (tools.peaking) 1 else 0)
+      GLES20.glUniform3f(toolStep["uPeakColor"], tools.peak[0], tools.peak[1], tools.peak[2])
+      // Edges are looked for 1.5 screen pixels apart, so the check works at any screen size.
+      GLES20.glUniform2f(toolStep["uTexel"], 1.5f / to.width, 1.5f / to.height)
+      GLES20.glUniform1f(toolStep["uTime"], (System.nanoTime() / 1_000_000 % 100_000) / 1000f)
+      toolStep.draw()
+      GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    // The histogram reads back a 64 x 36 picture, which costs almost nothing, every fourth frame.
+    if (tools.histogram && ++toolFrames % 4 == 0) {
+      val small = tiny ?: canvas(HIST_W, HIST_H).also { tiny = it }
+      into(small)
+      copyStep.use()
+      copyStep.texture(GLES20.GL_TEXTURE_2D, copy.texture)
+      GLES20.glUniformMatrix4fv(copyStep["uTurn"], 1, false, SAME, 0)
+      GLES20.glUniform2f(copyStep["uSpread"], 0f, 0f)
+      copyStep.draw()
+      val pixels = ByteBuffer.allocateDirect(HIST_W * HIST_H * 4).order(ByteOrder.nativeOrder())
+      GLES20.glReadPixels(0, 0, HIST_W, HIST_H, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+      val bins = IntArray(64)
+      for (i in 0 until HIST_W * HIST_H) {
+        val r = pixels.get(i * 4).toInt() and 0xFF
+        val g = pixels.get(i * 4 + 1).toInt() and 0xFF
+        val b = pixels.get(i * 4 + 2).toInt() and 0xFF
+        bins[((r * 54 + g * 183 + b * 19) shr 8).coerceIn(0, 255) shr 2]++
+      }
+      GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+      onHistogram(bins)
     }
   }
 
@@ -920,6 +1001,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     copyStep = Program(COPY)
     maskStep = Program(MASK)
     discStep = Program(DISC)
+    toolStep = Program(TOOLS)
   }
 
   /** The context needs some surface to be current, also when there is no screen or file to draw on. */
@@ -943,10 +1025,12 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   private fun dropCanvases() {
     if (display == EGL14.EGL_NO_DISPLAY) return
     idleNow()
-    for (c in listOfNotNull(first, second, small, still, stillSmall, stillSoft, asked, seenIn, fine, low, far, farRough, otherPicture)) {
+    for (c in listOfNotNull(seen, tiny, first, second, small, still, stillSmall, stillSoft, asked, seenIn, fine, low, far, farRough, otherPicture)) {
       GLES20.glDeleteFramebuffers(1, intArrayOf(c.frame), 0)
       GLES20.glDeleteTextures(1, intArrayOf(c.texture), 0)
     }
+    seen = null
+    tiny = null
     first = null
     otherPicture = null
     second = null
@@ -1048,6 +1132,49 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     const val TAG = "VideoEngine"
     val SAME = FloatArray(16) { if (it % 5 == 0) 1f else 0f }
     val PLAIN = FloatArray(20) { if (it % 6 == 0) 1f else 0f }
+
+    const val HIST_W = 64
+    const val HIST_H = 36
+
+    /**
+     * Zebra: moving stripes where the picture is almost white (luma over 95%), so lost detail shows. Peaking: the
+     * peak colour where luma changes sharply, which is where the picture is in focus.
+     */
+    const val TOOLS = """#version 300 es
+      precision highp float;
+      uniform sampler2D uPicture;
+      uniform int uZebra;
+      uniform int uPeak;
+      uniform vec3 uPeakColor;
+      uniform vec2 uTexel;
+      uniform float uTime;
+      in vec2 vAt;
+      out vec4 result;
+      float luma(vec2 at) { return dot(texture(uPicture, at).rgb, vec3(0.2126, 0.7152, 0.0722)); }
+      void main() {
+        result = vec4(0.0);
+        if (uPeak == 1) {
+          // Grain fights peaking in low light. Each tap sits on the corner of four pixels, so linear filtering
+          // averages them for free, and the taps are two pixels apart: same nine reads, but grain is smoothed out.
+          vec2 c = vAt + 0.5 * uTexel;
+          vec2 d = 2.0 * uTexel;
+          float tl = luma(c + vec2(-d.x, d.y)), t = luma(c + vec2(0.0, d.y)), tr = luma(c + d);
+          float l = luma(c - vec2(d.x, 0.0)), m = luma(c), r = luma(c + vec2(d.x, 0.0));
+          float bl = luma(c - d), b = luma(c - vec2(0.0, d.y)), br = luma(c + vec2(d.x, -d.y));
+          float gx = (tr + 2.0 * r + br) - (tl + 2.0 * l + bl);
+          float gy = (tl + 2.0 * t + tr) - (bl + 2.0 * b + br);
+          // Dark areas are mostly noise, so they need a stronger edge before they light up.
+          float dark = 1.0 - smoothstep(0.08, 0.35, (tl + t + tr + l + m + r + bl + b + br) / 9.0);
+          float lo = 0.35 + 0.3 * dark;
+          float edge = smoothstep(lo, lo + 0.25, length(vec2(gx, gy)));
+          if (edge > 0.0) result = vec4(uPeakColor, edge);
+        }
+        if (uZebra == 1 && luma(vAt) > 0.95) {
+          float stripe = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) * 0.08 - uTime * 1.5));
+          result = mix(result, vec4(vec3(stripe), 0.85), 0.85);
+        }
+      }
+    """
 
     /** How long the held picture takes to fade into the new camera, in nanoseconds. */
     const val FADE = 260_000_000L

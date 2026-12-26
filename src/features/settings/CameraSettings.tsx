@@ -20,6 +20,17 @@ export const VIDEO_QUALITY: Record<string, number> = { High: 1.3, Standard: 1, '
 export const MIC_VOLUME: Record<string, number> = { Low: 0.5, Normal: 1, High: 2 };
 /** A video ends by itself after this many seconds. 0 means never. */
 export const STOP_AFTER: Record<string, number> = { Off: 0, '15s': 15, '30s': 30, '60s': 60, '3 min': 180, '10 min': 600 };
+/** Teleprompter text sizes, in points. */
+export const PROMPTER_SIZES: Record<string, number> = { Small: 22, Medium: 30, Large: 40 };
+/** Colours focus peaking can paint sharp edges in. */
+export const PEAK_COLORS = [
+  { name: 'Red', hex: '#FF3B30' },
+  { name: 'Green', hex: '#4CD964' },
+  { name: 'White', hex: '#FFFFFF' },
+];
+export const peakHex = (name: string) => PEAK_COLORS.find((c) => c.name === name)?.hex ?? PEAK_COLORS[0].hex;
+/** A fixed video bitrate in Mbps, or Auto to use Video Quality. */
+export const VIDEO_BITRATES = ['Auto', '10', '20', '35', '50', '80', '100'];
 export const STABILIZATION = ['Auto', 'Standard', 'Cinematic', 'Off'];
 export const GRID_STYLES = ['Off', '3x3', '4x4', 'Golden'];
 /** How every value slider looks: a dial ruler bent into an arc, or a straight ruler. */
@@ -97,6 +108,26 @@ export type Settings = {
   /** One of the keys of STOP_AFTER. */
   stopAfter: string;
   keepAwake: boolean;
+  /** One of VIDEO_BITRATES. Not Auto: this many Mbps, and Video Quality is not used. */
+  videoBitrate: string;
+  // Teleprompter
+  /** Shows the script over the camera in video modes. */
+  prompterOn: boolean;
+  prompterScript: string;
+  /** 1 (slow) to 10 (fast). */
+  prompterSpeed: number;
+  /** One of the keys of PROMPTER_SIZES. */
+  prompterSize: string;
+  /** Flips the text, for a mirror (beam splitter) rig. */
+  prompterMirror: boolean;
+  /** Off: scrolls by itself while recording. On: only moves when you drag it. */
+  prompterManual: boolean;
+  // Pro video tools: shown on the screen only, never saved into the file
+  zebra: boolean;
+  peaking: boolean;
+  /** One of the names in PEAK_COLORS. */
+  peakColor: string;
+  histogram: boolean;
   mirrorFront: boolean;
   // Capture helpers
   gridStyle: string;
@@ -165,6 +196,17 @@ export const DEFAULTS: Settings = {
   stereoSound: true,
   stopAfter: 'Off',
   keepAwake: true,
+  videoBitrate: 'Auto',
+  prompterOn: false,
+  prompterScript: '',
+  prompterSpeed: 4,
+  prompterSize: 'Medium',
+  prompterMirror: false,
+  prompterManual: false,
+  zebra: false,
+  peaking: false,
+  peakColor: 'Red',
+  histogram: false,
   mirrorFront: true,
   gridStyle: '3x3',
   levelLine: false,

@@ -400,6 +400,24 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     applyVideo()
   }
 
+  private var tools = ProTools()
+
+  /** Zebra, focus peaking and the histogram. Drawn on the screen only. */
+  fun setTools(values: ToolValues?) {
+    val color = try {
+      android.graphics.Color.parseColor(values?.peak ?: "#FF3B30")
+    } catch (_: IllegalArgumentException) {
+      android.graphics.Color.RED
+    }
+    tools = ProTools(
+      zebra = values?.zebra ?: false,
+      peaking = values?.peaking ?: false,
+      peak = floatArrayOf(android.graphics.Color.red(color) / 255f, android.graphics.Color.green(color) / 255f, android.graphics.Color.blue(color) / 255f),
+      histogram = values?.histogram ?: false,
+    )
+    engine?.tools = tools
+  }
+
   /** The watermark for videos, or null for none. */
   var stamp: String? = null
     set(new) {
@@ -413,6 +431,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     engine.look = VideoLook(values.matrix, values.smooth, values.shape?.let { ShapeAmounts(it) }, lut, values.lutAmount)
     engine.mirrorFront = values.mirrorFront
     engine.stamp = stamp
+    engine.tools = tools
     engine.blur = if (mode == "Video Portrait") blur else null
     if (mode != "Image Background") return
     val kind = values.box ?: "circle"
@@ -470,6 +489,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     made.onFirstFrame = { main.execute(swapped) }
     made.onPerson = { seen -> main.execute { onStudio(mapOf("kind" to "hint", "message" to if (seen) "" else "Point the camera at a person")) } }
     made.onError = { e -> main.execute { onStudio(mapOf("kind" to "error", "message" to "The video picture failed: ${e.message}")) } }
+    made.onHistogram = { bins -> main.execute { onStudio(mapOf("kind" to "histogram", "bins" to bins.toList())) } }
     engine = made
     backShown = null
     applyVideo()
@@ -543,18 +563,27 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     val even = { side: Float -> (side / 8).roundToInt() * 8 }
     val across = if (shape * long < short - 8) even(shape * long) else short
     val down = if (across == short && short / shape < long - 8) even(short / shape) else long
-    val device = if (sound) Microphones.find(context, values.mic) else null
-    if (sound && values.mic != Microphones.AUTO && device == null) {
-      onStudio(mapOf("kind" to "notice", "message" to "The chosen microphone is not connected. This video uses the phone's own."))
+    val wantsRemote = values.mic.startsWith(Microphones.REMOTE)
+    val remote = sound && wantsRemote && RemoteMic.connected
+    val device = if (sound && !wantsRemote) Microphones.find(context, values.mic) else null
+    if (sound && values.mic != Microphones.AUTO && device == null && !remote) {
+      val what = if (wantsRemote) "The other phone is not connected" else "The chosen microphone is not connected"
+      onStudio(mapOf("kind" to "notice", "message" to "$what. This video uses the phone's own."))
     }
     lateinit var made: ClipWriter
     made = ClipWriter(
       Pictures.newFile(context, "mp4"), down, across, short, values.hevc, values.quality, held, sound,
-      SoundChoice(device, values.clean, values.stereo, values.gain), values.fps, values.limit,
+      SoundChoice(device, values.clean, values.stereo, values.gain, remote), values.fps, values.limit,
+      bitrate = values.bitrate,
       onFull = { main.execute { if (clip === made) endClip() } },
     ) { result ->
       engine.endRecord {} // also when it ended by itself, for example because the phone is full
-      main.execute { clipDone(result.map { Uri.fromFile(it).toString() }) }
+      val id = made.copyId
+      if (id == null) main.execute { clipDone(result.map { Uri.fromFile(it).toString() }) }
+      else kotlin.concurrent.thread(name = "remote-copy") {
+        result.getOrNull()?.let { betterSound(made, it, id) }
+        main.execute { clipDone(result.map { Uri.fromFile(it).toString() }) }
+      }
     }
     made.start()
     engine.record(made)
@@ -564,6 +593,33 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
   }
 
   private var emptyWaits = 0
+
+  /**
+   * Waits for the other phone's full-quality recording of this clip and puts it in place of the live sound.
+   * When it does not come, the clip simply keeps the live sound.
+   */
+  private fun betterSound(made: ClipWriter, file: java.io.File, id: String) {
+    if (made.lostRemote) { // the full-quality copy has a hole where the phone's own microphone took over
+      RemoteMic.finishCopy(id, 0)?.delete()
+      return
+    }
+    val began = RemoteMic.copyBeganAt(id)
+    val seconds = made.frames / 30L
+    val wavFile = RemoteMic.finishCopy(id, minOf(180L, 20L + seconds / 2)) ?: return
+    try {
+      if (made.wasPaused || began == null || made.startedAt == 0L) return // a pause breaks the line-up with the copy
+      val wav = AudioSwap.readWav(wavFile) ?: return
+      val trace = made.trace
+      val live = trace.bins.copyOf(trace.count)
+      val copy = AudioSwap.envelope(wavFile, wav, 20_000)
+      val offset = AudioSwap.align(began - made.startedAt, live, made.traceStart, copy)
+      AudioSwap.swap(file, wavFile, wav, offset)
+    } catch (e: Exception) {
+      android.util.Log.e("StudioView", "full-quality sound not used", e)
+    } finally {
+      wavFile.delete()
+    }
+  }
 
   private fun endClip() {
     val last = clip ?: return

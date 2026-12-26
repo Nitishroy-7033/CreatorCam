@@ -71,6 +71,8 @@ class VideoValues : Record {
   @Field val hevc: Boolean = false
   /** 1 is the phone maker's own bitrate. */
   @Field val quality: Float = 1f
+  /** Bits per second, or 0 to use `quality`. */
+  @Field val bitrate: Int = 0
   /** Image Background: "circle", "box" or "square", and the picture behind it. */
   @Field val box: String? = null
   @Field val back: String? = null
@@ -85,6 +87,14 @@ class VideoValues : Record {
   @Field val limit: Int = 0
   /** Keep the screen on while recording. */
   @Field val awake: Boolean = true
+}
+
+/** Screen-only helpers for video. `peak` is "#RRGGBB". */
+class ToolValues : Record {
+  @Field val zebra: Boolean = false
+  @Field val peaking: Boolean = false
+  @Field val peak: String = "#FF3B30"
+  @Field val histogram: Boolean = false
 }
 
 class ProValues : Record {
@@ -105,6 +115,21 @@ class CameraLooksModule : Module() {
   // Running exports. Held here so they are not garbage collected before they finish.
   private val exports = mutableSetOf<Transformer>()
   private lateinit var picker: AppContextActivityResultLauncher<String, String?>
+
+  private fun remoteMicState() = mapOf(
+    "state" to RemoteMic.state,
+    "code" to RemoteMic.code,
+    "link" to RemoteMic.link,
+    "device" to RemoteMic.label,
+    "channels" to RemoteMic.channels,
+    "message" to RemoteMic.message,
+    "rtt" to RemoteMic.rttMs,
+    "hidden" to RemoteMic.hidden,
+    "muted" to RemoteMic.muted,
+    "level" to RemoteMic.level.toDouble(),
+    "copy" to RemoteMic.wantCopy,
+    "remembered" to RemoteMic.remembered,
+  )
 
   override fun definition() = ModuleDefinition {
     Name("CameraLooks")
@@ -159,6 +184,8 @@ class CameraLooksModule : Module() {
         pro?.let { view.setPro(it.iso, it.shutter, it.ev, it.white) }
       }
       Prop("video") { view: StudioView, video: VideoValues? -> video?.let { view.setVideo(it) } }
+      // Zebra, focus peaking and the histogram, shown on the screen only.
+      Prop("tools") { view: StudioView, tools: ToolValues? -> view.setTools(tools) }
       OnViewDidUpdateProps { view: StudioView -> view.update() }
       OnViewDestroys { view: StudioView -> view.destroy() }
       AsyncFunction("take") { view: StudioView, promise: Promise -> view.take(promise) }.runOnQueue(Queues.MAIN)
@@ -178,7 +205,24 @@ class CameraLooksModule : Module() {
       OnViewDestroys { view: ClipPlayer -> view.close() }
     }
 
-    Events("onSlowMotion", "onJoin", "onMicrophones", "onVolumeKey", "onTilt")
+    Events("onSlowMotion", "onJoin", "onMicrophones", "onVolumeKey", "onTilt", "onRemoteMic")
+
+    // Another phone as the microphone. Its state changes arrive as onRemoteMic; the list of microphones changes with it.
+    OnStartObserving("onRemoteMic") {
+      var wasConnected = RemoteMic.connected
+      RemoteMic.onChange = {
+        sendEvent("onRemoteMic", remoteMicState())
+        if (RemoteMic.connected != wasConnected) {
+          wasConnected = RemoteMic.connected
+          sendEvent("onMicrophones", mapOf("list" to Microphones.list(context)))
+        }
+      }
+    }
+    OnStopObserving("onRemoteMic") { RemoteMic.onChange = null }
+    Function("remoteMicStart") { name: String, stereo: Boolean, copy: Boolean -> RemoteMic.start(context, name, stereo, copy) }
+    Function("remoteMicStop") { RemoteMic.stop() }
+    Function("remoteMicState") { remoteMicState() }
+    Function("remoteMicQr") { text: String -> RemoteMic.qrImage(text) }
 
     OnStartObserving("onMicrophones") {
       Microphones.watch(context) { sendEvent("onMicrophones", mapOf("list" to Microphones.list(context))) }
@@ -195,7 +239,15 @@ class CameraLooksModule : Module() {
 
     // Bytes that photos and videos can still use.
     Function("micLevel") { maxOf(ClipWriter.level, MicProbe.level).toDouble() }
-    Function("micSource") { Microphones.labelOf(MicProbe.source ?: ClipWriter.source) }
+    // One level per source for the Microphone page: the meter's microphone (and which one it is) and the other phone.
+    Function("micLevels") {
+      mapOf(
+        "probe" to MicProbe.level.toDouble(),
+        "probeKey" to (MicProbe.source?.let { Microphones.keyOf(it) } ?: "phone"),
+        "remote" to (if (RemoteMic.connected) RemoteMic.level.toDouble() else 0.0),
+      )
+    }
+    Function("micSource") { ClipWriter.remoteSource?.let { "Remote · $it" } ?: Microphones.labelOf(MicProbe.source ?: ClipWriter.source) }
     Function("probeMic") { on: Boolean -> if (on) MicProbe.start() else MicProbe.stop() }
     Function("muteMic") { on: Boolean ->
       ClipWriter.muted = on
@@ -282,7 +334,10 @@ class CameraLooksModule : Module() {
       }
     }
 
-    OnCreate { OpenCVLoader.initLocal() }
+    OnCreate {
+      OpenCVLoader.initLocal()
+      appContext.reactContext?.let { RemoteMic.resume(it) } // the remembered phone can join again by itself
+    }
 
     Function("photoSizes") { front: Boolean -> photoSizes(front) }
 

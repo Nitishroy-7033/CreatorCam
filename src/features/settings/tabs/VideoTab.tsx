@@ -1,4 +1,5 @@
-import { AudioLines, Columns2, LayoutGrid, Shapes, Squircle, Crop, FileVideo, Film, Gauge, Headphones, Hourglass, Mic, MicVocal, Smartphone, SlidersVertical, Timer, Video } from 'lucide-react-native';
+import { Activity, AudioLines, BarChart3, FlipHorizontal,
+  Hand, Focus, Palette, Rows3, ScrollText, Type, Columns2, LayoutGrid, Shapes, Squircle, Crop, FileVideo, Film, Gauge, Headphones, Hourglass, Mic, MicVocal, Smartphone, SlidersVertical, Timer, Video } from 'lucide-react-native';
 
 import { useCameraSettings } from '../CameraSettings';
 import { StagedList } from '../components/StagedList';
@@ -15,6 +16,7 @@ export function VideoTab({ link }: TabProps) {
         {link('videoResolution', Film, 'Video Resolution')}
         {link('videoFps', Timer, 'Frame Rate')}
         {link('videoQuality', Gauge, 'Video Quality')}
+        {link('videoBitrate', Activity, 'Bitrate', { hint: 'Auto follows Video Quality' })}
         {link('videoFormat', FileVideo, 'File Format')}
         {link('videoRatio', Crop, 'Aspect Ratio', { hint: 'Videos are saved the way the screen shows them' })}
         {link('stabilization', Video, 'Stabilization', { hint: 'Works only if the phone supports it', last: true })}
@@ -38,6 +40,20 @@ export function VideoTab({ link }: TabProps) {
         {link('dualBackShape', Squircle, 'Back Camera Shape', { hint: 'Corner roundness is inside' })}
         <ToggleRow k="dualShowLayouts" icon={LayoutGrid} title="Layout Buttons on Screen" hint="The 5 layouts over the camera" />
         <ToggleRow k="dualShowShape" icon={Shapes} title="Shape Button on Screen" hint="Box, rounded or circle for the small camera" last />
+      </Section>
+
+      <Section title="TELEPROMPTER">
+        <ToggleRow k="prompterOn" icon={ScrollText} title="Teleprompter" hint="Your script scrolls over the camera while you record. Never saved in the video" />
+        {link('prompterSize', Type, 'Text Size')}
+        <ToggleRow k="prompterManual" icon={Hand} title="Manual Scroll" hint="Drag the text yourself; it does not scroll by itself" />
+        <ToggleRow k="prompterMirror" icon={FlipHorizontal} title="Mirror Text" hint="For a mirror (beam splitter) rig" last />
+      </Section>
+
+      <Section title="PRO TOOLS">
+        <ToggleRow k="zebra" icon={Rows3} title="Zebra Stripes" hint="Stripes where the picture is too bright and detail is lost" />
+        <ToggleRow k="peaking" icon={Focus} title="Focus Peaking" hint="Colours the edges that are in focus" />
+        {link('peakColor', Palette, 'Peaking Colour')}
+        <ToggleRow k="histogram" icon={BarChart3} title="Histogram" hint="How bright the picture is, dark to light" last />
       </Section>
 
       <Section title="RECORDING">

@@ -14,6 +14,7 @@ import {
   Sun,
   Timer,
   Volume2,
+  Smartphone,
   Usb,
   WandSparkles,
   Zap,
@@ -35,7 +36,9 @@ import {
   focusHex,
   GRID_STYLES,
   MIC_VOLUME,
+  PEAK_COLORS,
   PHOTO_FORMATS,
+  PROMPTER_SIZES,
   PHOTO_QUALITIES,
   placeTopButton,
   RATIO_NAMES,
@@ -48,11 +51,14 @@ import {
   TOP_BUTTONS,
   TOP_SLOTS,
   useCameraSettings,
+  VIDEO_BITRATES,
   VIDEO_FORMATS,
   VIDEO_QUALITY,
   VIDEO_RESOLUTIONS,
 } from './CameraSettings';
 import { AUTO_MIC, micInfo, phoneVideo, useMicrophones } from './useMicrophones';
+import { MicPreview } from './components/MicLevels';
+import { REMOTE_MIC, RemoteMicSection, useRemoteMic } from './components/RemoteMicSection';
 import type { Choice } from './components/ChoicePage';
 import { CornerControls, DualCornerSlider } from './components/CornerControls';
 import { DUAL_LAYOUTS, DUAL_SHAPES } from '../dual/dualLayout';
@@ -89,6 +95,9 @@ export type PageKey =
   | 'volumeButtons'
   | 'videoFps'
   | 'videoQuality'
+  | 'videoBitrate'
+  | 'prompterSize'
+  | 'peakColor'
   | 'videoFormat'
   | 'stabilization'
   | 'microphone'
@@ -148,7 +157,7 @@ const VIDEO_QUALITY_INFO: Record<string, [number, string]> = {
   'Space Saver': [6, 'About half the size'],
 };
 const FPS_INFO: Record<number, string> = { 30: 'Smooth, the usual choice', 25: 'As European TV', 24: 'Film look', 20: 'Brighter in the dark' };
-const MIC_ICONS: Record<string, LucideIcon> = { auto: WandSparkles, phone: Mic, wired: Headphones, usb: Usb, bluetooth: Bluetooth };
+const MIC_ICONS: Record<string, LucideIcon> = { auto: WandSparkles, phone: Mic, wired: Headphones, usb: Usb, bluetooth: Bluetooth, remote: Smartphone };
 const PHOTO_FORMAT_INFO: Record<string, string> = { JPEG: 'Opens everywhere', HEIC: 'Smaller files; some older apps cannot open it' };
 const VOLUME_BUTTON_INFO: Record<string, [LucideIcon, string]> = {
   Shutter: [Camera, 'Take a photo, start or stop a video'],
@@ -223,6 +232,13 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
   // The chosen one stays in the list when it is unplugged, so it is clear what is chosen.
   const mics = [...new Set([AUTO_MIC, ...connected, s.microphone])];
   const isGone = (key: string) => key !== AUTO_MIC && !connected.includes(key);
+  const remote = useRemoteMic();
+  /** The other phone is named after itself once it is connected. */
+  const micLabel = (key: string) => {
+    const info = micInfo(key);
+    const name = remote.device && remote.device !== 'Other phone' ? remote.device : remote.remembered;
+    return key === REMOTE_MIC && name ? { ...info, label: name } : info;
+  };
 
   /** Rough size of one minute, such as "190 MB a minute". Empty when the phone does not say. */
   const perMinute = (quality: string) => {
@@ -323,12 +339,25 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
       description:
         "Which microphone records the sound. The list changes when you plug one in or remove it. If the chosen one is not connected, the phone's own is used. Slow Motion and Dual Video always let the phone decide.",
       choices: mics.map((key) => {
-        const { kind, label, hint } = micInfo(key);
-        return { value: key, label, hint: isGone(key) ? 'Not connected' : hint, preview: <IconPreview icon={MIC_ICONS[kind] ?? Mic} filled={key === s.microphone} /> };
+        const { kind, label, hint } = micLabel(key);
+        const gone = key === REMOTE_MIC ? remote.state !== 'connected' : isGone(key);
+        // A remembered phone that dropped: the phone's own microphone records until it is back.
+        const away = key === REMOTE_MIC && gone && !!remote.remembered && remote.state !== 'off';
+        return {
+          value: key,
+          label,
+          hint: away ? 'Reconnecting… Phone mic used meanwhile' : gone ? 'Not connected' : hint,
+          preview: (
+            <MicPreview source={key.startsWith(REMOTE_MIC) ? REMOTE_MIC : key} active={!gone}>
+              <IconPreview icon={MIC_ICONS[kind] ?? Mic} filled={key === s.microphone} />
+            </MicPreview>
+          ),
+        };
       }),
       value: s.microphone,
-      valueLabel: micInfo(s.microphone).label,
+      valueLabel: micLabel(s.microphone).label,
       onPick: (v) => s.set('microphone', v),
+      footer: <RemoteMicSection chosen={s.microphone === REMOTE_MIC} onUse={() => s.set('microphone', REMOTE_MIC)} />,
     },
     micVolume: {
       title: 'Mic Volume',
@@ -354,6 +383,37 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
       value: s.videoQuality,
       valueLabel: s.videoQuality,
       onPick: (v) => s.set('videoQuality', v),
+    },
+    videoBitrate: {
+      title: 'Bitrate',
+      description: 'A fixed amount of data per second of video. Auto uses Video Quality. Higher keeps more detail in fast motion but makes bigger files. If the phone cannot record this much, it uses its most.',
+      choices: VIDEO_BITRATES.map((b) => ({
+        value: b,
+        label: b === 'Auto' ? 'Auto' : `${b} Mbps`,
+        hint: b === 'Auto' ? 'From Video Quality' : `About ${Math.round((Number(b) * 60) / 8)} MB a minute`,
+        preview: <BigText text={b === 'Auto' ? 'A' : b} small={b === 'Auto' ? 'AUTO' : 'MBPS'} color={b === s.videoBitrate ? ACCENT : '#FFF'} />,
+      })),
+      value: s.videoBitrate,
+      valueLabel: s.videoBitrate === 'Auto' ? 'Auto' : `${s.videoBitrate} Mbps`,
+      onPick: (v) => s.set('videoBitrate', v),
+      columns: 3,
+    },
+    prompterSize: {
+      title: 'Script Text Size',
+      choices: Object.keys(PROMPTER_SIZES).map((k) => ({ value: k, label: k, preview: <BigText text="Aa" color={k === s.prompterSize ? ACCENT : '#FFF'} /> })),
+      value: s.prompterSize,
+      valueLabel: s.prompterSize,
+      onPick: (v) => s.set('prompterSize', v),
+      columns: 3,
+    },
+    peakColor: {
+      title: 'Peaking Colour',
+      description: 'The colour sharp edges get when Focus Peaking is on.',
+      choices: PEAK_COLORS.map((c) => ({ value: c.name, label: c.name, preview: <BigText text="●" color={c.hex} /> })),
+      value: s.peakColor,
+      valueLabel: s.peakColor,
+      onPick: (v) => s.set('peakColor', v),
+      columns: 3,
     },
     videoFormat: {
       title: 'File Format',

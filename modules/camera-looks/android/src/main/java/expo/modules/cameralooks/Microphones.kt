@@ -19,11 +19,15 @@ class SoundChoice(
   val stereo: Boolean = true,
   /** 1 leaves the sound as loud as it is. */
   val gain: Float = 1f,
+  /** True to hear another phone through RemoteMic instead of a microphone of this one. */
+  val remote: Boolean = false,
 )
 
 /** The microphones that are connected right now. Each has a key that stays the same when it is plugged in again. */
 object Microphones {
   const val AUTO = "auto"
+  /** Another phone, see RemoteMic. Listed only while it is connected. */
+  const val REMOTE = "remote"
   private var linked = false
 
   private fun manager(context: Context) = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -38,7 +42,7 @@ object Microphones {
   }
 
   /** The phone names the built-in and wired microphones after itself, so those two need no name. */
-  private fun keyOf(device: AudioDeviceInfo): String? {
+  fun keyOf(device: AudioDeviceInfo): String? {
     val kind = kindOf(device.type) ?: return null
     return if (kind == "phone" || kind == "wired") kind else "$kind:${device.productName}"
   }
@@ -56,7 +60,8 @@ object Microphones {
 
   /** Such as "phone" or "usb:Rode Wireless GO". A phone often has two built-in microphones; they count as one. */
   fun list(context: Context): List<String> =
-    manager(context).getDevices(AudioManager.GET_DEVICES_INPUTS).mapNotNull { keyOf(it) }.distinct()
+    manager(context).getDevices(AudioManager.GET_DEVICES_INPUTS).mapNotNull { keyOf(it) }.distinct() +
+      (if (RemoteMic.connected || RemoteMic.remembered.isNotEmpty()) listOf(REMOTE) else emptyList())
 
   /** Null when it is not connected, or when the phone may decide. */
   fun find(context: Context, key: String): AudioDeviceInfo? =

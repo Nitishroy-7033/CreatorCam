@@ -43,6 +43,8 @@ class ClipWriter(
   fps: Int = 30,
   /** The clip is full after this many seconds, not counting pauses. 0 means it never is. */
   limit: Int = 0,
+  /** Bits per second chosen by the person, or 0 to work it out from `quality`. */
+  bitrate: Int = 0,
   /** Called once when the clip is full. Whoever draws the pictures then calls stop(). */
   private val onFull: () -> Unit = {},
   private val onDone: (Result<File>) -> Unit,
@@ -59,9 +61,20 @@ class ClipWriter(
   private var cleaner: NoiseSuppressor? = null
   private var audio: MediaCodec? = null
   private var ears: Thread? = null
+  /** True while the sound comes from another phone (RemoteMic) instead of a microphone. */
+  @Volatile private var remote = false
+  /** The full-quality copy the other phone records alongside, if any. */
+  var copyId: String? = null
+  /** The other phone dropped during this clip and the phone's own microphone filled the rest, so its copy does not fit. */
+  @Volatile var lostRemote = false
+    private set
+  /** The live sound's loudness, to place the full-quality copy exactly. Starts at clip time [traceStart]. */
+  val trace = AudioSwap.Trace(20_000)
+  @Volatile var traceStart = -1L
+    private set
 
   init {
-    val format = videoFormat(width, height, tier, hevc, quality, fps)
+    val format = videoFormat(width, height, tier, hevc, quality, fps, bitrate)
     video = MediaCodec.createByCodecName(MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format)
       ?: throw LookFailedException("This phone cannot record ${width}x$height video"))
     try {
@@ -119,6 +132,11 @@ class ClipWriter(
     if (frames++ == 0) Log.i(TAG, "first picture at $at")
   }
 
+  /** When the clip's first picture was taken, in System.nanoTime. 0 before that. */
+  val startedAt get() = synchronized(clock) { startAt }
+  /** True when the clip was paused at some point, so its time no longer runs with the clock. */
+  val wasPaused get() = synchronized(clock) { lost > 0 || pausedAt != 0L }
+
   fun pause() = synchronized(clock) { if (pausedAt == 0L) pausedAt = System.nanoTime() }
 
   fun resume() = synchronized(clock) {
@@ -135,8 +153,16 @@ class ClipWriter(
     try {
       video.start()
       if (hasSound) {
-        microphone!!.startRecording()
-        source = microphone?.routedDevice
+        if (remote) {
+          RemoteMic.feed.clear()
+          source = null
+          remoteSource = RemoteMic.label
+          copyId = RemoteMic.startCopy()
+        } else {
+          microphone!!.startRecording()
+          source = microphone?.routedDevice
+          remoteSource = null
+        }
         audio!!.start()
         ears = thread(name = "clip-sound") { listen() }
       }
@@ -333,7 +359,8 @@ class ClipWriter(
 
   private fun openSound(): Boolean {
     try {
-      openMicrophone(choice.device)
+      remote = choice.remote && RemoteMic.connected
+      if (!remote) openMicrophone(choice.device)
       val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 2).apply {
         setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
         setInteger(MediaFormat.KEY_BIT_RATE, 192_000)
@@ -358,11 +385,11 @@ class ClipWriter(
    * Fills one piece from the microphone. Gives an error when nothing comes for 1.5 s: a plain read would wait for ever
    * then, and the rest of the clip would have no sound.
    */
-  private fun hear(mic: AudioRecord, piece: ByteArray): Int {
+  private fun hear(mic: AudioRecord?, piece: ByteArray): Int {
     var have = 0
     var heardAt = System.nanoTime()
     while (have < CHUNK) {
-      val got = mic.read(piece, have, CHUNK - have, AudioRecord.READ_NON_BLOCKING)
+      val got = if (mic == null) RemoteMic.feed.read(piece, have, CHUNK - have) else mic.read(piece, have, CHUNK - have, AudioRecord.READ_NON_BLOCKING)
       if (got < 0) return got
       have += got
       if (have >= CHUNK) break
@@ -378,7 +405,8 @@ class ClipWriter(
   /** Reads the microphone, gives each piece the time it was really heard, and encodes it. */
   private fun listen() {
     Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-    var mic = microphone!!
+    // Null while the sound comes from the other phone.
+    var mic: AudioRecord? = if (remote) null else microphone!!
     var replaced = 0
     val loudness = Loudness(choice.gain, choice.stereo)
     val codec = audio!!
@@ -428,6 +456,12 @@ class ClipWriter(
         val got = hear(mic, piece)
         if (got < 0) {
           if (++replaced > 3) throw IllegalStateException("The microphone stopped ($got)")
+          if (remote) {
+            Log.w(TAG, "The other phone stopped sending sound, so the clip goes on with this phone's microphone")
+            lostRemote = true
+          }
+          remote = false
+          remoteSource = null
           mic = replaceMicrophone()
           // The new one counts from zero and at another moment. The hole is filled with silence below.
           read = 0
@@ -448,7 +482,9 @@ class ClipWriter(
         lately = minOf(lately, arrival)
         val earliest = minOf(before, lately)
         var heard = earliest + read * 1_000_000_000L / RATE
-        if (trusted && mic.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+        // The other phone heard it a moment before it arrived here.
+        if (mic == null) heard -= RemoteMic.delayNs
+        if (trusted && mic != null && mic.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
           val told = stamp.nanoTime + (read - stamp.framePosition) * 1_000_000_000L / RATE
           // Some phones (a TECNO LJ7 for one) name a time that is still to come, about 0.26 s ahead. Sound would
           // then play that much too late, so such a clock is not used.
@@ -462,15 +498,20 @@ class ClipWriter(
         if (++pieces >= 5) hearing = true
         val at = timeOf(heard, false)
         if (at != null) {
-          if (first < 0) first = at
+          if (first < 0) {
+            first = at
+            if (mic == null) traceStart = at
+          }
           // The encoder counts samples and ignores later times, so the count itself has to stay right, also after a pause.
           var ahead = at - (first + kept * pieceTime)
           while (ahead > pieceTime) {
             queue += silence
+            if (traceStart >= 0) trace.add(silence, true)
             kept++
             ahead -= pieceTime
           }
           if (ahead > -pieceTime) {
+            if (traceStart >= 0) trace.add(piece, false)
             queue += piece.copyOf().also {
               loudness.apply(it)
               level = peakOf(it)
@@ -483,7 +524,7 @@ class ClipWriter(
         drainSound(codec, info, 0)
       }
       Log.i(TAG, "sound: ${kept * pieceTime / 1_000_000} ms heard, ${queue.size} pieces still to encode, picture ${lastPicture / 1_000_000} ms")
-      mic.stop()
+      mic?.stop()
       if (first < 0) { // a sound track with nothing in it would spoil the file
         first = 0
         queue += silence
@@ -535,6 +576,8 @@ class ClipWriter(
     @Volatile var muted = false
     /** The microphone the clip being recorded really hears through, once it has started. */
     @Volatile var source: AudioDeviceInfo? = null
+    /** The other phone's name while a clip records its sound, else null. */
+    @Volatile var remoteSource: String? = null
 
     private fun peakOf(piece: ByteArray): Float {
       val sound = java.nio.ByteBuffer.wrap(piece).order(java.nio.ByteOrder.nativeOrder()).asShortBuffer()
@@ -561,11 +604,12 @@ class ClipWriter(
     }
 
     /** The wanted kind where the phone can, else the other one. The bitrate starts from the phone maker's own. */
-    private fun videoFormat(width: Int, height: Int, tier: Int, hevc: Boolean, quality: Float, fps: Int): MediaFormat {
+    private fun videoFormat(width: Int, height: Int, tier: Int, hevc: Boolean, quality: Float, fps: Int, bitrate: Int): MediaFormat {
       val whole = tier * (tier * 16 / 9)
       // A cut picture has fewer points and needs less. Never below the full rate of a picture half the size.
       val share = (width.toFloat() * height / whole).coerceIn(0.5f, 1f)
-      val rate = (makerRate(tier) * quality * share).toInt()
+      // A rate the person picked is used as it is; the encoder lowers it if it is more than it can do.
+      val rate = if (bitrate > 0) bitrate.coerceIn(1_000_000, 200_000_000) else (makerRate(tier) * quality * share).toInt()
       val wanted = if (hevc) listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
       else listOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC)
       val all = MediaCodecList(MediaCodecList.REGULAR_CODECS)

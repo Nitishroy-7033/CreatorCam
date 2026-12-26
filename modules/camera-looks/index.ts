@@ -39,9 +39,14 @@ type NativeModule = {
   catchVolumeKeys(on: boolean): Promise<void>;
   freeSpace(): number;
   micLevel(): number;
+  micLevels(): { probe: number; probeKey: string; remote: number };
   muteMic(on: boolean): void;
   probeMic(on: boolean): void;
   micSource(): string;
+  remoteMicStart(name: string, stereo: boolean, copy: boolean): void;
+  remoteMicStop(): void;
+  remoteMicState(): RemoteMicState;
+  remoteMicQr(text: string): string;
   watchPlace(on: boolean): Promise<void>;
   tagPlace(uri: string, video: boolean): Promise<boolean>;
   stampPhoto(uri: string, text: string, quality: number): Promise<string>;
@@ -50,6 +55,7 @@ type NativeModule = {
   toHeic(uri: string, quality: number): Promise<string>;
   addListener(event: 'onVolumeKey', listener: (e: { up: boolean; held: boolean }) => void): { remove(): void };
   addListener(event: 'onTilt', listener: (e: { degrees: number | null }) => void): { remove(): void };
+  addListener(event: 'onRemoteMic', listener: (e: RemoteMicState) => void): { remove(): void };
   videoAbilities(): VideoAbilities;
   addListener(event: 'onMicrophones', listener: (e: { list: string[] }) => void): { remove(): void };
   addListener(event: 'onSlowMotion' | 'onJoin', listener: (e: { percent: number }) => void): { remove(): void };
@@ -119,10 +125,15 @@ export type StudioEvent =
   /** Seconds the finished time lapse will last. */
   | { kind: 'length'; value: number }
   | { kind: 'code'; text: string }
+  /** 64 counts of how many points have each brightness, dark to bright. Sent while the histogram is on. */
+  | { kind: 'histogram'; bins: number[] }
   /** It ended by itself, for example because the panorama is as wide as it can be. Call stop(). */
   | { kind: 'full' };
 
 /** Null means automatic. Shutter is in seconds and ev in stops. */
+/** Helpers drawn only on the screen in video modes. `peak` is a colour like "#FF3B30". */
+export type ToolValues = { zebra: boolean; peaking: boolean; peak: string; histogram: boolean };
+
 export type ProValues = { iso: number | null; shutter: number | null; ev: number; white: string };
 
 export type StudioRef = {
@@ -143,6 +154,8 @@ export type StudioRef = {
 export type VideoValues = {
   /** The short side of the picture: 720, 1080 or 2160. */
   size: number;
+  /** Bits per second, or 0 to use `quality`. */
+  bitrate?: number;
   stabilize: boolean;
   /** Save the front camera the way the screen shows it. */
   mirrorFront: boolean;
@@ -199,6 +212,7 @@ export type StudioProps = ViewProps & {
   video?: VideoValues;
   /** The watermark that goes into the video while it is recorded, or null for none. */
   stamp?: string | null;
+  tools?: ToolValues;
   onStudio: (event: { nativeEvent: StudioEvent }) => void;
   ref?: Ref<StudioRef>;
 };
@@ -236,7 +250,7 @@ export async function joinClips(uris: string[], onPercent: (percent: number) => 
   }
 }
 
-/** The connected microphones as keys: "phone", "wired", "usb:Name" or "bluetooth:Name". */
+/** The connected microphones as keys: "phone", "wired", "usb:Name", "bluetooth:Name" or "remote" (another phone, while connected). */
 export const microphones = bind('microphones');
 export const videoAbilities = bind('videoAbilities');
 /** Calls `changed` each time a microphone is plugged in or removed. Returns how to stop. */
@@ -265,6 +279,45 @@ export const micLevel = bind('micLevel');
 export const muteMic = bind('muteMic');
 /** Normal video modes: listens to the microphone only to measure it, for the meter. Call with false to stop. */
 export const probeMic = bind('probeMic');
+/** One level per source, 0 to 1: the meter's microphone (`probeKey` says which) and the other phone. Needs probeMic(true). */
+export const micLevels = bind('micLevels');
+/** Another phone used as the microphone, through a web page on that phone. */
+export type RemoteMicState = {
+  /** off, starting, waiting (for the other phone), connected, lost, rejoining (the remembered phone) or error */
+  state: 'off' | 'starting' | 'waiting' | 'connected' | 'lost' | 'rejoining' | 'error';
+  /** The 6-digit code the other phone types, empty until there is one. */
+  code: string;
+  /** The page that phone opens; the QR code holds it. */
+  link: string;
+  /** The other phone's name, such as "iPhone". */
+  device: string;
+  channels: 'mono' | 'stereo';
+  /** Why it stopped, for state error and lost. */
+  message: string;
+  /** Wi-Fi round trip in ms, 0 while unknown. */
+  rtt: number;
+  /** The page is in the background, so its microphone may have stopped. */
+  hidden: boolean;
+  muted: boolean;
+  /** How loud it is right now, 0 to 1. */
+  level: number;
+  /** The other phone also records a full-quality copy that replaces the live sound after each clip. */
+  copy: boolean;
+  /** The phone this camera remembers and waits for after a drop; empty when none. */
+  remembered?: string;
+};
+/** Makes a code and waits for the other phone. `name` is shown on its page. */
+export const remoteMicStart = bind('remoteMicStart');
+/** Disconnects the other phone. */
+export const remoteMicStop = bind('remoteMicStop');
+export const remoteMicState = bind('remoteMicState');
+/** A QR code picture (data: URI) for a link. */
+export const remoteMicQr = bind('remoteMicQr');
+/** Calls `changed` on every change of the other phone's connection. Returns how to stop. */
+export function watchRemoteMic(changed: (state: RemoteMicState) => void) {
+  const listener = native.addListener('onRemoteMic', changed);
+  return () => listener.remove();
+}
 /** The microphone being recorded with, said for people, such as "Phone mic" or "USB · Rode Wireless GO". */
 export const micSource = bind('micSource');
 /** Looks where the phone is, for tagPlace. Needs the location permission. */
