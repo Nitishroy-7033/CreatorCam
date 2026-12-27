@@ -2,10 +2,12 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import { DUAL, LOOKS, MODES, svgMatrix } from './data';
+import { effects } from './fx';
 import { fillIcons, icon } from './icons';
 import { LANDSCAPE, makeShader } from './landscape.glsl';
 import { focusMark, grid, histogram, img, isVideo, modesPhone, phone, qr, src, talking, timer } from './phone';
-import { APK_URL } from './site';
+import { APK_SIZE, APK_URL, APK_VERSION } from './site';
+import { beauty, photoEditor, studio } from './edit';
 
 gsap.registerPlugin(ScrollTrigger);
 const $ = <T extends Element = HTMLElement>(s: string, root: ParentNode = document) => root.querySelector<T>(s)!;
@@ -80,7 +82,9 @@ fillIcons();
 
 /* ---------- download button ---------- */
 if (APK_URL) {
-  $$<HTMLAnchorElement>('[data-apk], [data-apk-final]').forEach((a) => { a.href = APK_URL; });
+  $$<HTMLAnchorElement>('[data-apk], [data-apk-final]').forEach((a) => { a.href = APK_URL; a.setAttribute('download', ''); });
+  $('#apk-note').textContent = `Version ${APK_VERSION}, ${APK_SIZE}. For Android 7 or newer, 64-bit phones.`;
+  $('#end-qr').innerHTML = `${qr(new URL(APK_URL, location.href).href)}<span>On a computer? Scan this with your phone.</span>`;
 } else {
   const a = $<HTMLAnchorElement>('[data-apk-final]');
   a.removeAttribute('href');
@@ -260,6 +264,11 @@ setInterval(() => $$('[data-clock]').forEach((el) => {
   else { wipe.value = '50'; set(50); }
 }
 
+effects(whileSeen, pick, MOTION);
+beauty(pick, MOTION);
+photoEditor();
+studio(scrub, MOTION);
+
 /* ---------- pro: a lens with three rings ---------- */
 {
   const RINGS = [
@@ -269,7 +278,7 @@ setInterval(() => $$('[data-clock]').forEach((el) => {
   ];
   $('#lens').innerHTML = `<svg viewBox="-500 -500 1000 1000" aria-hidden="true"><circle class="body" r="488"/>${[488, 408, 328, 250].map((r) => `<circle class="rim" r="${r}"/>`).join('')}
     ${RINGS.map((g) => `<g data-ring="${g.key}">${Array.from({ length: Math.round(360 / (g.step / 4)) }, (_, i) => `<line class="tick" x1="${-g.r - 44}" x2="${-g.r - (i % 4 ? 36 : 31)}" transform="rotate(${(i * g.step) / 4})"/>`).join('')}${g.list.map((v, i) => `<text transform="rotate(${i * g.step}) translate(${-g.r + 3} 0)">${v}</text>`).join('')}</g>`).join('')}
-    </svg><div class="glass"><img src="/photos/camel-wide.webp" alt="" loading="lazy"/><div class="warm"></div></div><svg viewBox="-500 -500 1000 1000" aria-hidden="true"><path d="M-520 -13 L-496 0 L-520 13Z" fill="#ff9500"/><rect x="-489" y="-24" width="239" height="48" rx="8" fill="none" stroke="#ff9500" stroke-width="2.5"/></svg>`;
+    </svg><div class="glass"><img src="${src('camel-wide')}" alt="" loading="lazy"/><div class="warm"></div></div><svg viewBox="-500 -500 1000 1000" aria-hidden="true"><path d="M-520 -13 L-496 0 L-520 13Z" fill="#ff9500"/><rect x="-489" y="-24" width="239" height="48" rx="8" fill="none" stroke="#ff9500" stroke-width="2.5"/></svg>`;
   const pic = $<HTMLImageElement>('.glass img'), warm = $('.warm');
   const parts = RINGS.map((g) => ({ ...g, el: $(`[data-ring="${g.key}"]`), texts: $$(`[data-ring="${g.key}"] text`), read: $(`[data-k="${g.key}"]`) }));
   const [wb, s, iso] = parts;

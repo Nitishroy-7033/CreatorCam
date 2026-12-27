@@ -2,6 +2,7 @@ import {
   Aperture, AudioLines, Bluetooth, Cable, Camera, ChevronUp, CirclePlay, Clapperboard, createElement, Download, FileText,
   Flower, FlipHorizontal2, Folder, GalleryHorizontal, Hourglass, Images, type IconNode, Laptop, Mic, Moon, Move, Play, Plus,
   ScanLine, Settings, Smartphone, Sparkles, SwitchCamera, UserRound, UserRoundCheck, Users, Video, Volume2, Wallpaper, WandSparkles, Usb, ZapOff,
+  ArrowUpToLine, Blend, Feather, Layers, Magnet, MonitorPlay, Music, RectangleVertical, RotateCw, Scissors, SlidersHorizontal, Type, Undo2,
 } from 'lucide';
 import type { Motion } from './data';
 
@@ -9,6 +10,7 @@ const ICONS: Record<string, IconNode> = {
   Aperture, AudioLines, Bluetooth, Cable, Camera, ChevronUp, CirclePlay, Clapperboard, Download, FileText, Flower, FlipHorizontal2, Folder,
   GalleryHorizontal, Hourglass, Images, Laptop, Mic, Moon, Move, Play, Plus, ScanLine, Settings, Smartphone, Sparkles, SwitchCamera,
   UserRound, UserRoundCheck, Users, Video, Volume2, Wallpaper, WandSparkles, Usb, ZapOff,
+  ArrowUpToLine, Blend, Feather, Layers, Magnet, MonitorPlay, Music, RectangleVertical, RotateCw, Scissors, SlidersHorizontal, Type, Undo2,
 };
 
 /** A Lucide icon with one of the app's five motions (see src/components/AnimatedIcon.tsx in the app). */

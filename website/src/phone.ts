@@ -5,7 +5,7 @@ import { MEDIA } from './site';
 
 /** Real photos live in public/photos, drawn pictures in public/scenes. */
 const PHOTOS = /^(night|trails|macro|splash|beach|garlands|food|peak|street|cafe|studio|camel|skyline|ridge)(-wide|-small|-pano)?$/;
-export const src = (name: string) => `/${PHOTOS.test(name) ? 'photos' : 'scenes'}/${name}.webp`;
+export const src = (name: string) => `${import.meta.env.BASE_URL}${PHOTOS.test(name) ? 'photos' : 'scenes'}/${name}.webp`;
 export const img = (name: string, cls = '', alt = '') =>
   `<img class="${cls}" src="${src(name)}" alt="${alt}" decoding="async" loading="lazy" draggable="false" />`;
 
@@ -31,6 +31,7 @@ export const histogram = '<svg class="histo" viewBox="0 0 100 46" aria-hidden="t
 /** What the camera sees in each mode. */
 const VIEW: Record<string, () => string> = {
   Photo: () => img('food', 'fill') + grid + focusMark('left:38%;top:44%'),
+  'AI Beauty': () => img('garlands-soft', 'fill') + img('maya', 'person') + '<span class="face-mesh"></span><span class="pro-row beauty-row"><em>Looks</em><em>Skin</em><em>Reshape</em><em class="on">Makeup</em></span>',
   Video: () => img('peak', 'fill drift') + histogram + timer() + '<span class="wand">' + icon('WandSparkles', 'wiggle') + '</span>',
   Vlog: () => img('beach', 'fill') + talking() + timer('00:01:08') + `<span class="chips"><em>${icon('Folder', 'nod')}Morning</em><em>Market walk</em><em>Studio</em></span>`,
   Portrait: () => img('garlands-soft', 'fill') + img('maya', 'person') + '<span class="blur-slider"><b></b></span>',

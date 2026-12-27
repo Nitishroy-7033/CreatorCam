@@ -9,7 +9,8 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "bake": "node tools/bake.mjs",
-    "photos": "node tools/photos.mjs"
+    "photos": "node tools/photos.mjs",
+    "publish:github": "node tools/publish.mjs"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^6.0.0",

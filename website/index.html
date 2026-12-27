@@ -4,10 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Creator Camera: a camera for content creators</title>
-    <meta name="description" content="An Android camera with 16 modes, live looks, a teleprompter, front and back in one video, a wireless mic from any phone, and a live feed to OBS." />
+    <meta name="description" content="An Android camera with 17 modes, AI Beauty, live effects and a video editor. Plus a teleprompter, a wireless mic from any phone, and a live feed to OBS." />
     <meta name="theme-color" content="#000000" />
     <meta property="og:title" content="Creator Camera" />
-    <meta property="og:description" content="A camera for content creators. 16 modes, one Android app." />
+    <meta property="og:description" content="Shoot it, edit it, share it. 17 camera modes and a video editor in one Android app." />
     <meta property="og:type" content="website" />
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
     <link rel="preload" as="image" href="/scenes/golden-wide.webp" fetchpriority="high" />
@@ -24,7 +24,7 @@
       <a class="brand" href="#top"><img src="/logo.svg" alt="" width="30" height="30" />Creator Camera</a>
       <span class="tc" aria-hidden="true"><b></b><span id="tc">00:00:00:00</span></span>
       <nav aria-label="Page">
-        <a href="#modes">Modes</a><a href="#video">Video</a><a href="#looks">Looks</a><a href="#stream">Stream</a><a href="#specs">Specs</a>
+        <a href="#modes">Modes</a><a href="#video">Video</a><a href="#looks">Looks</a><a href="#studio">Edit</a><a href="#stream">Stream</a><a href="#specs">Specs</a>
       </nav>
       <a class="btn small" data-apk href="#download"><i data-icon="Download" data-motion="nod"></i><span>Download<span class="apk-word"> APK</span></span></a>
     </header>
@@ -41,7 +41,7 @@
           <div class="hero-copy">
             <h1>A camera for content creators.</h1>
             <div class="hero-side">
-              <p>Shoot, light, voice, script and go live. Sixteen modes in one Android app.</p>
+              <p>Seventeen modes to shoot with, and a video editor to finish in. One Android app.</p>
               <a class="btn" data-apk href="#download"><i data-icon="Download" data-motion="nod"></i>Download APK</a>
             </div>
           </div>
@@ -56,7 +56,7 @@
 
       <section class="modes scene" id="modes" style="--len: 400">
         <div class="stick">
-          <h2>Sixteen modes.<br />Keep the ones you use.</h2>
+          <h2>Seventeen modes.<br />Keep the ones you use.</h2>
           <p class="modes-lead">Drag the modes you love into the camera row, in your order. The rest wait on the More page.</p>
           <div id="modes-phone"></div>
           <div class="mode-say" aria-live="off"><span id="mode-ico"></span><p id="mode-text"></p></div>
@@ -84,6 +84,25 @@
         </div>
       </section>
 
+      <section class="face wrap" id="beauty">
+        <div class="face-pic" id="face-pic">
+          <img class="fill" src="/scenes/garlands-soft.webp" alt="" loading="lazy" />
+          <div class="face-who"><img src="/scenes/maya-bare.webp" alt="A person without makeup" loading="lazy" /></div>
+          <div class="face-who made"><img src="/scenes/maya-bare.webp" alt="The same person with the makeup you picked" loading="lazy" /><i class="cheek l"></i><i class="cheek r"></i><i class="lips"></i></div>
+          <span class="tag l" aria-hidden="true">Before</span><span class="tag r" aria-hidden="true">After</span>
+          <span class="split" aria-hidden="true"></span>
+          <input type="range" min="0" max="100" value="30" step="0.1" id="face-wipe" aria-label="How much of the picture shows the makeup" />
+        </div>
+        <div class="face-copy">
+          <h2>AI Beauty, and still you.</h2>
+          <p>It finds up to three faces and follows them, in photos and in video. Everything happens on the phone. Go on, try a colour.</p>
+          <div class="paint"><h3>Lipstick</h3><div class="dots" id="lip-dots" role="group" aria-label="Lipstick colour"></div><div class="seg" id="lip-style" role="group" aria-label="Lipstick finish"></div></div>
+          <div class="paint"><h3>Blusher</h3><div class="dots" id="blush-dots" role="group" aria-label="Blusher colour"></div><div class="seg" id="blush-style" role="group" aria-label="Blusher style"></div></div>
+          <label class="strength">Strength<output id="face-out">70</output><input type="range" min="0" max="100" value="70" id="face-amount" /></label>
+        </div>
+        <div class="face-more"><p>Skin and face shape have eight controls of their own. Start from a ready look, or save yours.</p><div class="bars" id="bars"></div></div>
+      </section>
+
       <section class="looks" id="looks">
         <div class="wrap looks-head">
           <h2>Twelve looks, or bring your own.</h2>
@@ -100,6 +119,15 @@
         <div class="wrap looks-bar">
           <div class="look-list" id="look-list" role="group" aria-label="Looks"></div>
           <label class="strength">Strength <output id="str-out">100</output><input type="range" min="0" max="100" value="100" id="strength" /></label>
+        </div>
+      </section>
+
+      <section class="fx wrap" id="effects">
+        <div class="fx-pic"><canvas id="fx" role="img" aria-label="A creator at night, with the chosen effect moving over the picture"></canvas></div>
+        <div class="fx-copy">
+          <h2>Effects that move while you film.</h2>
+          <p>Grain, tape lines, light leaks. You see them live and they are saved into the photo or video. This is the app’s own effect code, running here.</p>
+          <div class="fx-list" id="fx-list" role="group" aria-label="Effects"></div>
         </div>
       </section>
 
@@ -214,20 +242,52 @@
 
       <section class="vlog scene" id="vlog" style="--len: 230">
         <div class="stick">
-          <div class="vlog-copy"><h2>A week of clips, already sorted.</h2><p>Name a folder, start filming, and every clip lands inside. Reorder them, move them between folders, play them in a row, or export them all.</p></div>
+          <div class="vlog-copy"><h2>A week of clips, already sorted.</h2><p>Name a folder, start filming, and every clip lands inside. Play them in a row, move them between folders, then open the folder in Studio.</p></div>
           <div class="clips" id="clips" aria-hidden="true"></div>
           <div class="folders" id="folders"></div>
+        </div>
+      </section>
+
+      <section class="studio scene" id="studio" style="--len: 620">
+        <div class="stick">
+          <ol class="s-steps">
+            <li><h2>Now edit it. Same app.</h2><p>Open a vlog folder in Studio and every clip is on the timeline, in the order you filmed it. Trim, split, move, undo.</p></li>
+            <li><h2>Cut with style.</h2><p>Four transitions, speed from 0.25× to 4×, and the same looks as the camera, on every clip.</p></li>
+            <li><h2>Stack up to three layers.</h2><p>Put videos and photos over the main one. Drag, size and turn each of them right on the picture.</p></li>
+            <li><h2>Say it, write it, score it.</h2><p>Titles in five letter styles, music from your phone, and a voice-over you record while the video plays.</p></li>
+            <li><h2>Two recordings, one sound.</h2><p>Used a separate mic? Sync by sound compares both and moves the recording into place.</p></li>
+            <li><h2>Ready for where it goes.</h2><p>Presets for Reels and Shorts, YouTube, best quality or a small file. In up to 4K, or only the sound.</p></li>
+          </ol>
+          <div class="s-app" role="img" aria-label="The Studio editor: a preview above a timeline with clips, a layer, a title, music and a voice recording">
+            <div class="s-view"><div class="s-canvas" id="s-canvas"></div><div class="s-export" id="s-export"></div></div>
+            <div class="s-bar"><span id="s-time">00:00</span><span class="s-play" id="s-play"></span><span class="s-end">00:18</span></div>
+            <div class="s-line" id="s-line"><div class="s-rows" id="s-rows"></div><span class="s-head"></span></div>
+            <div class="s-tools" id="s-tools"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="fix wrap" id="photos">
+        <div class="fix-pic" id="fix-pic"><div class="fix-in"><img src="/photos/street-wide.webp" alt="A street photo being edited" loading="lazy" /></div><div class="fix-marks" id="fix-marks"></div></div>
+        <div class="fix-copy">
+          <h2>Fix the photo before you post it.</h2>
+          <p>The gallery has its own editor: looks, light, crop, text, stickers and a pen. Save a copy, or change the original.</p>
+          <div class="fix-sliders" id="fix-sliders"></div>
+          <div class="fix-row"><button class="chip" id="fix-turn"><i data-icon="RotateCw" data-motion="spin"></i>Turn</button><button class="chip" id="fix-flip"><i data-icon="FlipHorizontal2" data-motion="wiggle"></i>Mirror</button><button class="chip" id="fix-reset"><i data-icon="Undo2" data-motion="nod"></i>Reset</button></div>
+          <div class="fix-row stick-row" id="fix-stickers" role="group" aria-label="Stickers"></div>
         </div>
       </section>
 
       <section class="more wrap" id="more">
         <h2>And the small things you touch all day.</h2>
         <div class="bento">
-          <article class="t-beauty"><div class="beauty-pic"><img src="/scenes/creator-side.webp" alt="" loading="lazy" /></div><div><h3>Beauty, in your own amounts</h3><p>Eight controls, four presets, and room to save your own.</p><div class="bars" id="bars"></div></div></article>
+          <article class="t-steady"><div class="shakes" aria-hidden="true"><div><img class="shaky" src="/photos/peak-wide.webp" alt="" loading="lazy" /><span>Off</span></div><div><img class="calm" src="/photos/peak-wide.webp" alt="" loading="lazy" /><span>Cinematic</span></div></div><h3>Walk and film</h3><p>The app’s own stabilization reads how your hand moves and evens it out. Standard for standing, Cinematic for walking.</p></article>
           <article class="t-zoom"><img class="zoomed" src="/photos/peak-small.webp" alt="" loading="lazy" /><h3>A zoom ruler that feels right</h3><p>From 1× to 10×, as far as your phone goes. Even steps at every distance.</p><div class="zoom-ruler" id="zoom-ruler" aria-hidden="true"></div></article>
           <article class="t-level"><h3>Straight horizons</h3><p>A level line, plus 3×3, 4×4 and golden grids.</p><div class="level" aria-hidden="true"><img src="/photos/camel-wide.webp" alt="" loading="lazy" /><span></span></div></article>
           <article class="t-focus"><h3>Your focus mark</h3><p>Four shapes, six colours.</p><div class="marks" id="marks"></div></article>
           <article class="t-mark"><h3>Signed by you</h3><p>Four watermark styles, recorded into the video.</p><div class="signs" aria-hidden="true"><span><img src="/logo.svg" alt="" /></span><span><img src="/logo.svg" alt="" />Your name</span><span>Your name</span><span class="hand">Your name</span></div></article>
+          <article class="t-ring"><div class="ring-pic" aria-hidden="true"><img src="/scenes/creator-side.webp" alt="" loading="lazy" /></div><h3>A ring light on your screen</h3><p>For the front camera, in six soft colours.</p></article>
+          <article class="t-lock"><h3>Lock the phone, keep recording</h3><p>Turn on Background Recording and the video goes on with the screen off.</p><div class="lock-pic" aria-hidden="true"><b data-clock>00:12:40</b><span>Creator Camera is recording<em>Stop</em></span></div></article>
           <article class="t-theme"><h3>Dressed how you like</h3><p>Light, dark or follow the phone. Four accent colours. Curved or flat sliders.</p><div class="curve" aria-hidden="true"></div></article>
         </div>
       </section>
@@ -241,7 +301,12 @@
             <tr><th scope="row">Photo</th><td>JPEG or HEIC, RAW (DNG) where supported, three-shot HDR in Photo mode</td></tr>
             <tr><th scope="row">Shapes</th><td>4:3, 16:9, 1:1, Full</td></tr>
             <tr><th scope="row">Manual control</th><td>ISO 100–3200, shutter 1/1000–1 s, exposure ±2, white balance 2800–7500K</td></tr>
-            <tr><th scope="row">Looks</th><td>12 built in, <code>.cube</code> import, strength, brightness, contrast, saturation, warmth</td></tr>
+            <tr><th scope="row">Stabilization</th><td>Standard or Cinematic, in Video, Vlog, Video Portrait and Image Background, on phones with a motion sensor</td></tr>
+            <tr><th scope="row">Looks</th><td>12 colour looks, 12 moving effects, <code>.cube</code> import, strength and nine colour controls</td></tr>
+            <tr><th scope="row">AI Beauty</th><td>Up to 3 faces. 8 skin and shape controls, 12 lipsticks in 3 finishes, 6 blushers in 3 styles</td></tr>
+            <tr><th scope="row">Video editor</th><td>Up to 3 layers, titles, music, voice-over, sync by sound, 4 transitions, speed 0.25× to 4×. 9:16, 16:9, 1:1, 4:5</td></tr>
+            <tr><th scope="row">Export</th><td>720p, 1080p or 4K at 24, 30 or up to 60 fps. H.264 or HEVC, or only the sound (M4A)</td></tr>
+            <tr><th scope="row">Photo editor</th><td>Looks, colour, highlights, shadows, sharpness, vignette, grain, crop, text, stickers, drawing</td></tr>
             <tr><th scope="row">Sound</th><td>Phone, wired, USB, Bluetooth or another phone. Stereo or mono, noise reduction where supported.</td></tr>
             <tr><th scope="row">Streaming</th><td>Wi-Fi to an OBS Browser Source, 720p or 1080p, 30 fps, or 60 where supported</td></tr>
             <tr><th scope="row">Recording helpers</th><td>Pause, timer 3, 5 or 10 s, automatic stop from 15 s to 10 min</td></tr>
@@ -257,7 +322,8 @@
           <details name="faq"><summary>Can I stream straight to YouTube or Twitch?<i data-icon="Plus" data-motion="spin"></i></summary><p>The phone sends its picture to OBS on your computer, and OBS sends it on to YouTube, Twitch or anywhere else it supports.</p></details>
           <details name="faq"><summary>Will I get 4K and 60 fps?<i data-icon="Plus" data-motion="spin"></i></summary><p>If your phone’s camera offers them to apps, yes. The app only lists sizes and speeds your phone reports.</p></details>
           <details name="faq"><summary>Does the wireless mic need the internet?<i data-icon="Plus" data-motion="spin"></i></summary><p>The two phones use it to find each other. After that the sound goes directly from one to the other, over the same Wi-Fi.</p></details>
-          <details name="faq"><summary>Can I edit videos in the app?<i data-icon="Plus" data-motion="spin"></i></summary><p>No. Looks, beauty and watermarks are recorded live, and vlog clips are kept in order, ready for the editor you already use.</p></details>
+          <details name="faq"><summary>Can I edit videos in the app?<i data-icon="Plus" data-motion="spin"></i></summary><p>Yes. Studio cuts and joins clips, adds layers, titles, music and voice-over, and exports in up to 4K. For a short trim, use Quick edit in the gallery.</p></details>
+          <details name="faq"><summary>How do I install the APK?<i data-icon="Plus" data-motion="spin"></i></summary><p>Open this page on your Android phone, tap Download APK and open the file. Android asks once if your browser may install apps. Allow it, then tap Install. The app is not on Google Play, so Android may also offer to check it first.</p></details>
         </div>
       </section>
 
@@ -266,11 +332,12 @@
         <div class="end-in">
           <h2>Press record.</h2>
           <a class="btn big" data-apk-final href="#download"><i data-icon="Download" data-motion="nod"></i><span>Download APK</span></a>
-          <p id="apk-note">For Android 7 or newer.</p>
+          <p id="apk-note"></p>
+          <div class="end-qr" id="end-qr"></div>
         </div>
       </section>
     </main>
-    <footer class="foot wrap"><span class="brand"><img src="/logo.svg" alt="" width="26" height="26" />Creator Camera</span><span>OBS, YouTube and Twitch are trademarks of their owners. <a href="/photos/CREDITS.md">Photo credits</a></span></footer>
+    <footer class="foot wrap"><span class="brand"><img src="/logo.svg" alt="" width="26" height="26" />Creator Camera</span><span>OBS, YouTube and Twitch are trademarks of their owners. <a href="./photos/CREDITS.txt">Photo credits</a></span></footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
