@@ -53,11 +53,13 @@ import {
   developDocument,
   developPortrait,
   LookView,
+  fxPhoto,
   lutPhoto,
   type LookViewRef,
   maxZoom,
   nativePhotoSizes,
   slowDown,
+  makeupPhoto,
   shapePhoto,
   smoothPhoto,
   type StudioEvent,
@@ -75,7 +77,9 @@ import { RingLight, useRingColour } from './components/RingLight';
 import { MicMeter } from './components/MicMeter';
 import { RecTimer } from './components/RecTimer';
 import { AnimatedIcon, type IconMotion } from '../../components/AnimatedIcon';
+import { AiBeautyPanel } from './components/AiBeautyPanel';
 import { BeautyPanel, BeautySlider } from './components/BeautyPanel';
+import { CompareLine } from './components/CompareLine';
 import { FilterPanel } from './components/FilterPanel';
 import { stepper } from './tick';
 import { LevelLine } from './components/LevelLine';
@@ -96,9 +100,11 @@ import { StreamLive } from '../stream/StreamLive';
 import { CurvedCorners } from './components/CurvedTop';
 import type { PermissionItem, PermissionKey } from '../permissions/useAppPermissions';
 import { focusHex, GRID_STYLES, MIC_VOLUME, peakHex, STOP_AFTER, useCameraSettings, VIDEO_QUALITY, VIDEO_RESOLUTIONS } from '../settings/CameraSettings';
+import { makeupList, useMakeup } from './data/makeup';
 import { BEAUTY_CONTROLS, beautyMatrix, type BeautyKey, isBeautyOn, shapeAmounts, useBeauty } from './data/beauty';
 import { type Adjust, adjustMatrix, combine, FILTER_NAMES, NO_ADJUST } from './data/filters';
-import { cleanModes, findMode } from './data/modes';
+import { AI_BEAUTY, cleanModes, findMode } from './data/modes';
+import { EFFECT_NAMES } from './data/effects';
 import { useLuts } from './data/useLuts';
 import { usePhotoSizes, useShots } from '../settings/CameraSession';
 import { BackdropBar } from '../imageBackground/BackdropBar';
@@ -118,6 +124,7 @@ import { Chip, CodeButton, QuickTile, RoundIcon, SideButton, spring } from './co
 let lastFlash: FlashChoice = __DEV__ ? 'off' : 'auto'; // off in development builds, so testing never fires the light
 // Kept while the app is open, so visiting the gallery does not drop the filter in use.
 let lastFilter: string | null = null;
+const LOOK_NAMES = [...FILTER_NAMES, ...EFFECT_NAMES];
 /** The last photo before its filter, shown in the filter panel so looks are not applied twice. */
 let lastUnfiltered: string | null = null;
 
@@ -189,10 +196,14 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const vlog = useVlog();
   const [vlogOpen, setVlogOpen] = useState(false); // the vlog folders and clips page
   const beauty = useBeauty();
+  const makeup = useMakeup();
   const [stockBokeh, setStockBokeh] = useState(false); // Portrait runs on the phone's own bokeh
   const [portraitBlur, setPortraitBlur] = useState(50); // 50 = the old fixed blur
   const [beautyOpen, setBeautyOpen] = useState(false);
   const [beautyKey, setBeautyKey] = useState<BeautyKey | null>(null); // the control whose slider is showing
+  const [aiVideo, setAiVideo] = useState(false); // AI Beauty takes photos, or videos when this is on
+  const [compare, setCompare] = useState(0); // AI Beauty's before / after line, as a share of the width; 0 is off
+  const [bottomHeight, setBottomHeight] = useState(0); // how tall the bottom controls are now, with any panel in them
   const [savingVideos, setSavingVideos] = useState(0); // clips still getting their filter
   const [proKey, setProKey] = useState<string | null>(null);
   const [proValues, setProValues] = useState<Record<string, string>>({ ISO: 'Auto', S: 'Auto', EV: '0.0', WB: 'Auto' });
@@ -323,7 +334,10 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     }),
   ).current;
 
-  const mode = onMorePage ? 'Photo' : picked;
+  // AI Beauty is the Photo or the Video camera with its own panel, so everything below treats it as one of those.
+  const isAi = picked === AI_BEAUTY;
+  const mode = onMorePage ? 'Photo' : isAi ? (aiVideo ? 'Video' : 'Photo') : picked;
+  const compareNow = isAi ? compare : 0;
   const modeInfo = findMode(mode);
   const isVideo = modeInfo?.video ?? false;
   const isStudio = modeInfo?.studio ?? false;
@@ -382,8 +396,13 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     const steps = [luts.matrixOf(shownFilter), adjustMatrix(adjust), beautyMatrix(beauty.values)].filter((m) => m !== null);
     return steps.length ? combine(...steps) : null;
   }, [modeInfo?.noFilter, shownFilter, luts.amounts, adjust, beauty.values]); // eslint-disable-line react-hooks/exhaustive-deps
-  const smooth = modeInfo?.noFilter ? 0 : beauty.values.smooth / 100;
+  // Some effects soften skin too; the stronger of the two counts.
+  const smooth = modeInfo?.noFilter ? 0 : Math.max(beauty.values.smooth / 100, luts.smoothOf(shownFilter));
+  /** Grain, frames, light and so on, drawn last. */
+  const fx = useMemo(() => (modeInfo?.noFilter ? null : luts.fxOf(shownFilter)), [modeInfo?.noFilter, shownFilter, luts.amounts]); // eslint-disable-line react-hooks/exhaustive-deps
   const shape = useMemo(() => (modeInfo?.noFilter ? null : shapeAmounts(beauty.values)), [modeInfo?.noFilter, beauty.values]);
+  // Makeup is a tool of AI Beauty only.
+  const paint = useMemo(() => (isAi ? makeupList(makeup.values) : null), [isAi, makeup.values]);
   const controlsHeight = insets.bottom + CONTROLS_HEIGHT;
   const controlsTop = Math.max(0, height - controlsHeight);
   const fullView = settings.cameraLayout === 'Full View';
@@ -414,6 +433,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       stereo: settings.stereoSound,
       limit: STOP_AFTER[settings.stopAfter] ?? 0,
       awake: settings.keepAwake,
+      background: settings.backgroundRecording,
       lut,
       lutAmount,
       box: isBackdrop ? backdrop.kind : null,
@@ -423,8 +443,10 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       matrix: look,
       smooth,
       shape,
+      makeup: paint,
+      fx,
     }),
-    [videoResolution, cut, settings.videoFormat, settings.videoQuality, settings.videoBitrate, settings.videoFps, settings.microphone, settings.micVolume, settings.noiseReduction, settings.stereoSound, settings.stopAfter, settings.keepAwake, settings.stabilization, settings.mirrorFront, look, lut, lutAmount, smooth, shape, isBackdrop, backdrop.kind, backdrop.picture],
+    [videoResolution, cut, settings.videoFormat, settings.videoQuality, settings.videoBitrate, settings.videoFps, settings.microphone, settings.micVolume, settings.noiseReduction, settings.stereoSound, settings.stopAfter, settings.keepAwake, settings.backgroundRecording, settings.stabilization, settings.mirrorFront, look, lut, lutAmount, smooth, shape, paint, fx, isBackdrop, backdrop.kind, backdrop.picture],
   );
   // Flash "On" keeps the light burning, in photo and video. The front camera has no light, so it flashes the normal way.
   // Flash "On" keeps the light burning on either camera (this phone has a front light too).
@@ -691,7 +713,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   function keepFilter() {
     setPeek(null);
     setFilter(filterDraft);
-    lastFilter = FILTER_NAMES.includes(filterDraft) || luts.find(filterDraft) ? filterDraft : null;
+    lastFilter = LOOK_NAMES.includes(filterDraft) || luts.find(filterDraft) ? filterDraft : null;
     setFilterOpen(false);
   }
 
@@ -849,10 +871,13 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   /** Adds the filter and skin smoothing to a photo. If one fails, the photo is kept without it. */
   async function finishPhoto(uri: string) {
     let done = uri;
-    if (lut && lutAmount > 0) done = await withFallback(lutPhoto(uri, lut, lutAmount, look, quality), uri);
-    else if (look) done = await withFallback(applyToPhoto(uri, look, quality), uri);
+    // Makeup first, on the picture as it comes, as in the preview.
+    if (paint) done = await withFallback(makeupPhoto(done, paint, quality), done);
+    if (lut && lutAmount > 0) done = await withFallback(lutPhoto(done, lut, lutAmount, look, quality), done);
+    else if (look) done = await withFallback(applyToPhoto(done, look, quality), done);
     if (shape) done = await withFallback(shapePhoto(done, shape, quality), done);
     if (smooth > 0) done = await withFallback(smoothPhoto(done, smooth, quality), done);
+    if (fx) done = await withFallback(fxPhoto(done, fx, quality), done);
     return done;
   }
 
@@ -1030,7 +1055,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     try {
       // The imported look comes before the matrix, so with one of those both are added after slowing down.
       uri = await slowDown(original, speeds['Slow Motion'], lut ? null : look, setSlowing);
-      if (lut || smooth > 0 || shape) uri = await withFallback(applyToVideo(uri, lut ? look : null, smooth, shape, lut, lutAmount), uri);
+      if (lut || smooth > 0 || shape || fx) uri = await withFallback(applyToVideo(uri, lut ? look : null, smooth, shape, lut, lutAmount, fx), uri);
     } catch (e) {
       showToast('warning', 'Saved at normal speed', `Slow motion could not be made. ${messageOf(e)}`);
     } finally {
@@ -1051,14 +1076,14 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   }
 
   async function saveVideo(uri: string) {
-    const hasLook = !liveLook && (!!look || !!lut || smooth > 0 || !!shape);
+    const hasLook = !liveLook && (!!look || !!lut || smooth > 0 || !!shape || !!fx);
     if (!hasLook && (!stamp || stampsLive)) {
       await save(uri, 'video');
       return;
     }
     setSavingVideos((n) => n + 1);
     try {
-      const looked = hasLook ? await withFallback(applyToVideo(uri, look, smooth, shape, lut, lutAmount), uri) : uri;
+      const looked = hasLook ? await withFallback(applyToVideo(uri, look, smooth, shape, lut, lutAmount, fx), uri) : uri;
       await save(await stampLater(looked), 'video');
     } finally {
       setSavingVideos((n) => n - 1);
@@ -1246,7 +1271,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     Ratio: !modeInfo?.ratio && <Chip label={ratioKey} onPress={() => setSheet('ratio')} />,
     Timer: <RoundIcon label="Timer" icon={Timer} onPress={() => setSheet('timer')} active={timer > 0} motion="wiggle" />,
     Filters: !modeInfo?.noFilter && <RoundIcon label="Filters" icon={Sparkles} onPress={openFilters} active={filter !== 'Original'} motion="zap" />,
-    Beauty: !modeInfo?.noFilter && <RoundIcon label="Beauty" icon={Smile} onPress={openBeauty} active={isBeautyOn(beauty.values)} motion="nod" />,
+    Beauty: !modeInfo?.noFilter && !isAi && <RoundIcon label="Beauty" icon={Smile} onPress={openBeauty} active={isBeautyOn(beauty.values)} motion="nod" />,
     Grid: <RoundIcon label="Grid" icon={Grid3x3} onPress={nextGrid} active={settings.gridStyle !== 'Off'} />,
     Settings: <RoundIcon label="Settings" icon={Settings} onPress={() => staysHere() || onOpenSettings()} motion="spin" />,
   };
@@ -1269,7 +1294,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const [zoomNow, setZoomNow] = useState(1);
   useEffect(() => zoom.subscribe(() => setZoomNow(zoom.get())), [zoom]);
   setCameraHandler((c: StreamCommand) => {
-    if (typeof c.filter === 'string' && (FILTER_NAMES.includes(c.filter) || luts.find(c.filter))) {
+    if (typeof c.filter === 'string' && (LOOK_NAMES.includes(c.filter) || luts.find(c.filter))) {
       setFilterOpen(false);
       setFilter(c.filter);
       lastFilter = c.filter;
@@ -1289,7 +1314,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   useEffect(() => {
     reportCamera({
       filter,
-      filters: [...FILTER_NAMES.map((f) => ({ value: f, label: f })), ...luts.luts.map((l) => ({ value: l.path, label: l.name }))],
+      filters: [...LOOK_NAMES.map((f) => ({ value: f, label: f })), ...luts.luts.map((l) => ({ value: l.path, label: l.name }))],
       beauty: beauty.values,
       beautyControls: BEAUTY_CONTROLS,
       facing,
@@ -1316,6 +1341,9 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
             lutAmount={lutAmount}
             smooth={liveLook ? 0 : smooth}
             shape={liveLook ? null : shape}
+            makeup={liveLook ? null : paint}
+            fx={liveLook ? null : fx}
+            compare={liveLook ? 0 : compareNow}
             style={StyleSheet.absoluteFill}
           >
             {isStudio ? (
@@ -1342,6 +1370,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
                 video={liveLook ? videoValues : undefined}
                 stamp={stamp || null}
                 tools={proTools}
+                compare={liveLook ? compareNow : 0}
                 onStudio={(e) => onStudio(e.nativeEvent)}
               />
               </Animated.View>
@@ -1561,17 +1590,22 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
 
       {/* Beauty, one tap away in every photo and video mode: a small button at the bottom left of the picture.
           It moves up over the Pro ruler and the Dual Video / Image BG bars, so it never covers their buttons. */}
-      {!onMorePage && !modeInfo?.noFilter && !isRecording && !filterOpen && (
+      {!onMorePage && !modeInfo?.noFilter && !isRecording && !filterOpen && !isAi && (
         <View style={[styles.sideButtons, { top: Math.min(Math.min(frame.top + frame.height - coveredByControls, fullView ? controlsTop - TOP_BAR_HEIGHT : Infinity) - (hasBlur && !beautyOpen ? 146 : 46) - (beautyOpen ? 0 : proKey ? 100 : (isDual && (settings.dualShowLayouts || settings.dualShowShape)) || isBackdrop ? 56 : 0), stripShown ? controlsTop - (fullView ? TOP_BAR_HEIGHT : 0) - 100 : Infinity) }]}>
           <SideButton label="Beauty" icon={WandSparkles} on={isBeautyOn(beauty.values) || beautyOpen} onPress={beautyOpen ? closeBeauty : openBeauty} motion="wiggle" />
         </View>
       )}
 
       {/* The video editor, at the bottom right of the picture, across from Beauty. */}
-      {!onMorePage && !isRecording && !filterOpen && !beautyOpen && !onAir && (
+      {!onMorePage && !isRecording && !filterOpen && !beautyOpen && !onAir && !isAi && (
         <View style={[styles.sideButtons, styles.sideButtonsRight, { top: Math.min(Math.min(frame.top + frame.height - coveredByControls, fullView ? controlsTop - TOP_BAR_HEIGHT : Infinity) - (hasBlur ? 146 : 46) - (proKey ? 100 : (isDual && (settings.dualShowLayouts || settings.dualShowShape)) || isBackdrop ? 56 : 0), stripShown ? controlsTop - (fullView ? TOP_BAR_HEIGHT : 0) - 100 : Infinity) }]}>
           <SideButton label="Studio, edit videos" icon={Clapperboard} on={false} onPress={() => staysHere() || onOpenStudio()} motion="wiggle" />
         </View>
+      )}
+
+      {/* AI Beauty: the before / after line, over the part of the picture the controls leave free. */}
+      {compareNow > 0 && !filterOpen && (
+        <CompareLine value={compareNow} onChange={setCompare} width={width} top={frame.top} height={Math.min(frame.top + frame.height, height - bottomHeight) - frame.top} />
       )}
 
       {/* Self-timer countdown */}
@@ -1640,7 +1674,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       )}
 
       {/* Bottom controls. Their empty top runs over the clip strip and the shape bar, so it lets touches through. */}
-      <View pointerEvents="box-none" style={[styles.bottom, { paddingBottom: insets.bottom + 18, transform: [{ translateY: -keyboard }] }]}>
+      <View pointerEvents="box-none" onLayout={(e) => setBottomHeight(e.nativeEvent.layout.height)} style={[styles.bottom, { paddingBottom: insets.bottom + 18, transform: [{ translateY: -keyboard }] }]}>
         {beautyOpen ? (
           <BeautyPanel beauty={beauty} selected={beautyKey} onSelect={setBeautyKey} onClose={closeBeauty} />
         ) : filterOpen ? (
@@ -1666,7 +1700,21 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
           />
         ) : (
           <View pointerEvents="box-none" style={[styles.controls, onMorePage && styles.controlsSmall]}>
-            {isPro ? (
+            {isAi ? (
+              <AiBeautyPanel
+                beauty={beauty}
+                makeup={makeup}
+                selected={beautyKey}
+                onSelect={setBeautyKey}
+                video={aiVideo}
+                onVideo={setAiVideo}
+                recording={isRecording || taking}
+                comparing={compare > 0}
+                onCompare={() => setCompare((c) => (c > 0 ? 0 : 0.5))}
+                filterOn={filter !== 'Original'}
+                onFilters={openFilters}
+              />
+            ) : isPro ? (
               <>
                 {proKey && (
                   <StepRuler

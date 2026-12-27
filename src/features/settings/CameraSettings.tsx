@@ -107,6 +107,8 @@ export type Settings = {
   /** One of the keys of STOP_AFTER. */
   stopAfter: string;
   keepAwake: boolean;
+  /** Videos go on when the screen is locked. */
+  backgroundRecording: boolean;
   /** One of VIDEO_BITRATES. Not Auto: this many Mbps, and Video Quality is not used. */
   videoBitrate: string;
   // Teleprompter
@@ -199,6 +201,7 @@ export const DEFAULTS: Settings = {
   stereoSound: true,
   stopAfter: 'Off',
   keepAwake: true,
+  backgroundRecording: false,
   videoBitrate: 'Auto',
   prompterOn: false,
   prompterScript: '',

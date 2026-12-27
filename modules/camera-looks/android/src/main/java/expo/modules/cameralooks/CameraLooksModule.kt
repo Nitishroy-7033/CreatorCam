@@ -66,6 +66,10 @@ class VideoValues : Record {
   @Field val matrix: FloatArray? = null
   @Field val smooth: Float = 0f
   @Field val shape: FloatArray? = null
+  /** Lipstick and blush, see MakeupLook. */
+  @Field val makeup: FloatArray? = null
+  /** The amounts of an effect, see Fx. */
+  @Field val fx: FloatArray? = null
   /** An imported colour table and how much of it, 0 to 1. */
   @Field val lut: String? = null
   @Field val lutAmount: Float = 1f
@@ -90,6 +94,8 @@ class VideoValues : Record {
   @Field val limit: Int = 0
   /** Keep the screen on while recording. */
   @Field val awake: Boolean = true
+  /** Go on recording when the screen is locked. */
+  @Field val background: Boolean = false
 }
 
 /** Screen-only helpers for video. `peak` is "#RRGGBB". */
@@ -156,6 +162,9 @@ class CameraLooksModule : Module() {
       Prop("lut") { view: LookView, path: String? -> view.setLut(path) }
       Prop("lutAmount") { view: LookView, amount: Float -> view.setLutAmount(amount) }
       Prop("shape") { view: LookView, values: FloatArray? -> view.setShape(values) }
+      Prop("makeup") { view: LookView, values: FloatArray? -> view.setMakeup(values) }
+      Prop("fx") { view: LookView, values: FloatArray? -> view.setFx(values) }
+      Prop("compare") { view: LookView, share: Float -> view.setCompare(share) }
 
       AsyncFunction("zoomTo") { view: LookView, level: Float, seconds: Float ->
         view.zoomTo(level, seconds)
@@ -188,6 +197,7 @@ class CameraLooksModule : Module() {
       Prop("raw") { view: StudioView, raw: Boolean -> view.raw = raw }
       Prop("hdr") { view: StudioView, on: Boolean -> view.hdr = on }
       Prop("shape") { view: StudioView, shape: Float -> view.shape = shape }
+      Prop("compare") { view: StudioView, share: Float -> view.compare = share }
       Prop("quality") { view: StudioView, quality: Int -> view.quality = quality }
       Prop("recordSound") { view: StudioView, on: Boolean -> view.recordSound = on }
       Prop("clickSound") { view: StudioView, on: Boolean -> view.clickSound = on }
@@ -510,8 +520,16 @@ class CameraLooksModule : Module() {
       FaceShape.shapePhoto(context, uri, ShapeAmounts(values), quality)
     }
 
+    AsyncFunction("makeupPhoto") { uri: String, values: FloatArray, quality: Int ->
+      Makeup.paintPhoto(context, uri, MakeupLook(values), quality)
+    }
+
     AsyncFunction("smoothPhoto") { uri: String, strength: Float, quality: Int ->
       Beauty.smoothPhoto(context, uri, strength, quality)
+    }
+
+    AsyncFunction("fxPhoto") { uri: String, values: FloatArray, quality: Int ->
+      Fx.photo(context, uri, values, quality)
     }
 
     // The centre part of a photo in the chosen ratio. The camera stream keeps one shape, so a ratio change needs no restart.
@@ -520,8 +538,8 @@ class CameraLooksModule : Module() {
       Pictures.save(context, picture, quality, uri).also { picture.recycle() }
     }
 
-    AsyncFunction("applyToVideo") { uri: String, matrix: FloatArray?, smooth: Float, shape: FloatArray?, lut: String?, lutAmount: Float, promise: Promise ->
-      applyToVideo(uri, matrix, smooth, shape?.let { ShapeAmounts(it) }, lut?.let { Lut.load(it) }, lutAmount, promise)
+    AsyncFunction("applyToVideo") { uri: String, matrix: FloatArray?, smooth: Float, shape: FloatArray?, lut: String?, lutAmount: Float, fx: FloatArray?, promise: Promise ->
+      applyToVideo(uri, matrix, smooth, shape?.let { ShapeAmounts(it) }, lut?.let { Lut.load(it) }, lutAmount, Fx.of(fx), promise)
     }.runOnQueue(Queues.MAIN)
   }
 
@@ -589,13 +607,14 @@ class CameraLooksModule : Module() {
 
   @OptIn(UnstableApi::class)
   /** The colour matrix first, then skin smoothing (0 to 1), the same order as the preview. */
-  private fun applyToVideo(uri: String, matrix: FloatArray?, smooth: Float, shape: ShapeAmounts?, lut: Lut?, lutAmount: Float, promise: Promise) {
+  private fun applyToVideo(uri: String, matrix: FloatArray?, smooth: Float, shape: ShapeAmounts?, lut: Lut?, lutAmount: Float, fx: FloatArray?, promise: Promise) {
     val look = matrix?.let { toOpenGl(it) }
     val effects = listOfNotNull(
       lut?.let { SingleColorLut.createFromCube(it.cube(lutAmount)) },
       look?.let { RgbMatrix { _, _ -> it } },
       if (shape?.any == true) ShapeVideo(shape, videoRotation(uri)) else null,
       if (smooth > 0f) SmoothVideo(smooth) else null,
+      fx?.let { FxVideo(it, videoRotation(uri)) },
     )
     changeVideo(uri, effects, "apply the filter", promise)
   }

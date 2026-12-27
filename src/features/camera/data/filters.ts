@@ -10,18 +10,18 @@ type Rgb = [number, number, number];
 const LUMA: Rgb = [0.2126, 0.7152, 0.0722];
 
 /** 0 is black and white, 1 is unchanged, above 1 is more colourful. */
-function saturation(s: number): ColorMatrix {
+export function saturation(s: number): ColorMatrix {
   const [r, g, b] = LUMA.map((l) => l * (1 - s));
   return [r + s, g, b, 0, 0, r, g + s, b, 0, 0, r, g, b + s, 0, 0, 0, 0, 0, 1, 0];
 }
 
 /** Multiplies each colour, then adds an offset. Offsets mostly change the dark parts, gains the bright parts. */
-function tone(gain: Rgb, offset: Rgb = [0, 0, 0]): ColorMatrix {
+export function tone(gain: Rgb, offset: Rgb = [0, 0, 0]): ColorMatrix {
   return [gain[0], 0, 0, 0, offset[0], 0, gain[1], 0, 0, offset[1], 0, 0, gain[2], 0, offset[2], 0, 0, 0, 1, 0];
 }
 
 /** Above 1 makes darks darker and brights brighter, around middle grey. */
-function contrast(c: number): ColorMatrix {
+export function contrast(c: number): ColorMatrix {
   const o = 127.5 * (1 - c);
   return tone([c, c, c], [o, o, o]);
 }

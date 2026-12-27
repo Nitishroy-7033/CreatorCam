@@ -16,6 +16,7 @@ import {
   UserRoundCheck,
   Video,
   Wallpaper,
+  WandSparkles,
 } from 'lucide-react-native';
 
 import type { IconMotion } from '../../../components/AnimatedIcon';
@@ -43,12 +44,16 @@ export type CameraMode = {
   max1080?: boolean;
 };
 
+/** Photos and videos with the full set of beauty tools. The camera inside is Photo or Video, picked in its panel. */
+export const AI_BEAUTY = 'AI Beauty';
+
 /** Every camera mode. Where each one shows is the user's choice; see ModeLayout. */
 export const ALL_MODES: CameraMode[] = [
   { name: 'Night', icon: Moon, motion: 'wiggle', studio: true, fixedSize: true },
   { name: 'Portrait', icon: UserRound, motion: 'nod', studio: true },
   // Native, so it can use the sensor's full size (50MP and up); the expo camera stops at about 12MP.
   { name: 'Photo', icon: Camera, studio: true },
+  { name: AI_BEAUTY, short: 'AI Beauty', icon: WandSparkles, motion: 'wiggle', studio: true },
   { name: 'Video', icon: Video, video: true, studio: true, session: true, liveLook: true },
   { name: 'Vlog', icon: Clapperboard, motion: 'nod', video: true, studio: true, session: true, liveLook: true },
   { name: 'Video Portrait', short: 'Portrait Vid', icon: UserRoundCheck, motion: 'nod', video: true, studio: true, session: true, liveLook: true, max1080: true },
@@ -70,7 +75,7 @@ export const findMode = (name: string) => ALL_MODES.find((m) => m.name === name)
 export type ModeLayout = { row: string[]; more: string[] };
 
 export const DEFAULT_MODES: ModeLayout = {
-  row: ['Night', 'Portrait', 'Photo', 'Video', 'Pro'],
+  row: ['Night', 'Portrait', 'Photo', AI_BEAUTY, 'Video', 'Pro'],
   more: ['Vlog', 'Video Portrait', 'Image Background', 'Panorama', 'Slow Motion', 'Time Lapse', 'Documents', 'Scan', 'Macro', 'Light Trails', 'Dual Video'],
 };
 

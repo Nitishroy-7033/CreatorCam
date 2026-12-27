@@ -10,7 +10,7 @@ const ACCENT = '#FF9500';
 const BUTTON_BG = 'rgba(40,40,42,0.55)';
 const textShadow = { textShadowColor: 'rgba(0,0,0,0.75)', textShadowRadius: 5 } as const;
 
-const ICONS: Record<BeautyKey, { icon: LucideIcon; motion: IconMotion }> = {
+export const BEAUTY_ICONS: Record<BeautyKey, { icon: LucideIcon; motion: IconMotion }> = {
   smooth: { icon: Wand2, motion: 'wiggle' },
   tone: { icon: Droplet, motion: 'nod' },
   brighten: { icon: Sun, motion: 'spin' },
@@ -172,7 +172,7 @@ export function BeautyPanel({
         {BEAUTY_CONTROLS.map((c) => {
           const on = selected === c.key;
           const used = beauty.values[c.key] > 0;
-          const { icon, motion } = ICONS[c.key];
+          const { icon, motion } = BEAUTY_ICONS[c.key];
           return (
             <Pressable
               key={c.key}

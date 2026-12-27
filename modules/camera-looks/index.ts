@@ -27,7 +27,7 @@ export type EditOptions = { short: number; fps: number; bitrate: number; small: 
 type NativeModule = {
   maxZoom(front: boolean): number;
   applyToPhoto(uri: string, matrix: ColorMatrix, quality: number): Promise<string>;
-  applyToVideo(uri: string, matrix: ColorMatrix | null, smooth: number, shape: number[] | null, lut: string | null, lutAmount: number): Promise<string>;
+  applyToVideo(uri: string, matrix: ColorMatrix | null, smooth: number, shape: number[] | null, lut: string | null, lutAmount: number, fx: number[] | null): Promise<string>;
   lutPhoto(uri: string, lut: string, amount: number, matrix: ColorMatrix | null, quality: number): Promise<string>;
   importLut(): Promise<{ path: string; name: string } | null>;
   deleteLut(path: string): Promise<void>;
@@ -59,7 +59,9 @@ type NativeModule = {
   editSync(a: string, b: string): Promise<{ offset: number; score: number }>;
   editSaveSound(uri: string, name: string): Promise<string>;
   shapePhoto(uri: string, shape: number[], quality: number): Promise<string>;
+  makeupPhoto(uri: string, makeup: number[], quality: number): Promise<string>;
   smoothPhoto(uri: string, strength: number, quality: number): Promise<string>;
+  fxPhoto(uri: string, fx: number[], quality: number): Promise<string>;
   cropPhoto(uri: string, shape: number, quality: number): Promise<string>;
   photoSizes(front: boolean): string[];
   copyText(text: string): void;
@@ -143,6 +145,12 @@ export const LookView: ComponentType<ViewProps & {
   lutAmount?: number;
   /** Face shape amounts, each 0 to 1: slim face, V face, chin, eyes, nose. Android 13 and newer. */
   shape?: number[] | null;
+  /** Lipstick and blush, see `makeupList`. Android 13 and newer. */
+  makeup?: number[] | null;
+  /** The 12 amounts of an effect, see fxList in effects.ts. Android 13 and newer. */
+  fx?: number[] | null;
+  /** Before and after: left of this share of the width (0 to 1) the picture shows with no look. 0 is off. Android 13 and newer. */
+  compare?: number;
   ref?: Ref<LookViewRef> }> = requireNativeView('CameraLooks');
 
 /** The strongest zoom the back or front camera has, for example 15 for 15x. */
@@ -161,8 +169,12 @@ export const applyToPhoto = bind('applyToPhoto');
 /** Saves a copy of a video with a colour matrix, face shape and skin smoothing (0 to 1). Takes a while for long clips. */
 /** Saves a reshaped copy of a photo (see LookView's shape). With no face found, gives back the same address. */
 export const shapePhoto = bind('shapePhoto');
+/** Saves a copy of a photo with lipstick and blush on (see `makeupList`). With no face found, gives back the same address. */
+export const makeupPhoto = bind('makeupPhoto');
 /** Saves a copy of a photo with smoothed skin and returns its address. Strength is 0 to 1. */
 export const smoothPhoto = bind('smoothPhoto');
+/** Saves a copy of a photo with an effect (12 amounts, 0 to 1, in the order of Fx.kt) and returns its address. */
+export const fxPhoto = bind('fxPhoto');
 /** Saves the centre part of a photo with this shape (width divided by height) and returns its address. */
 export const cropPhoto = bind('cropPhoto');
 export const applyToVideo = bind('applyToVideo');
@@ -214,6 +226,9 @@ export type VideoValues = {
   matrix: ColorMatrix | null;
   smooth: number;
   shape: number[] | null;
+  /** Lipstick and blush, see `makeupList`. */
+  makeup?: number[] | null;
+  fx: number[] | null;
   lut: string | null;
   lutAmount: number;
   /** Width divided by height of the saved picture: the middle of the 16:9 picture, cut to this shape. */
@@ -238,6 +253,8 @@ export type VideoValues = {
   limit: number;
   /** Keep the screen on while recording. */
   awake: boolean;
+  /** Go on recording when the screen is locked. */
+  background: boolean;
 };
 
 export type StudioProps = ViewProps & {
@@ -265,6 +282,8 @@ export type StudioProps = ViewProps & {
   /** The watermark that goes into the video while it is recorded, or null for none. */
   stamp?: string | null;
   tools?: ToolValues;
+  /** Before and after in the liveLook modes, as on LookView. Only on the screen, never in the file. */
+  compare?: number;
   onStudio: (event: { nativeEvent: StudioEvent }) => void;
   ref?: Ref<StudioRef>;
 };

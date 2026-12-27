@@ -22,7 +22,15 @@ export function RecTimer({
   useEffect(() => {
     setSeconds(0);
     if (!running) return;
-    const t = setInterval(() => setSeconds((s) => (pausedRef.current ? s : s + 1)), 1000);
+    // By the real time: ticks stop behind a locked screen, while Background Recording goes on.
+    let last = Date.now();
+    let total = 0;
+    const t = setInterval(() => {
+      const now = Date.now();
+      if (!pausedRef.current) total += now - last;
+      last = now;
+      setSeconds(Math.round(total / 1000));
+    }, 1000);
     return () => clearInterval(t);
   }, [running, pausedRef]);
   const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;

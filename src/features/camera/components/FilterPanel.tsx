@@ -9,6 +9,7 @@ import { showToast } from '../../../components/Toast';
 import { styles as camera } from '../CameraScreen.styles';
 import { ACCENT, BUTTON_BG, SAMPLE_COLORS } from '../constants';
 import { ADJUST_CONTROLS, type Adjust, adjustMatrix, combine, FILTERS, NO_ADJUST } from '../data/filters';
+import { EFFECT_NAMES, EFFECTS, effectMatrix, fxList } from '../data/effects';
 import type { Luts } from '../data/useLuts';
 import { messageOf } from '../utils';
 import { BeautySlider } from './BeautyPanel';
@@ -33,7 +34,7 @@ type Preset = { id: string; name: string; look: string; amount: number; adjust: 
 const PRESETS_KEY = 'camera-presets-v1';
 
 function presetMatrix(p: Preset): ColorMatrix | null {
-  const steps = [FILTERS.find((f) => f.name === p.look)?.matrix ?? null, adjustMatrix(p.adjust)].filter((m): m is ColorMatrix => m !== null);
+  const steps = [FILTERS.find((f) => f.name === p.look)?.matrix ?? effectMatrix(p.look), adjustMatrix(p.adjust)].filter((m): m is ColorMatrix => m !== null);
   return steps.length ? combine(...steps) : null;
 }
 
@@ -55,7 +56,7 @@ function usePresets() {
 
 /** The row of looks under the picture: built-in filters, the user's own .cube files, and how strong the look is. */
 export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, adjust, onAdjust, onPeek }: Props) {
-  const [tab, setTab] = useState<'Filters' | 'Adjust' | 'Presets'>('Filters');
+  const [tab, setTab] = useState<'Effects' | 'Filters' | 'Adjust' | 'Presets'>(EFFECT_NAMES.includes(value) ? 'Effects' : 'Filters');
   const presets = usePresets();
   const [presetName, setPresetName] = useState<string | null>(null); // while a preset is named
   const [adjustKey, setAdjustKey] = useState<keyof Adjust>('brightness');
@@ -70,7 +71,7 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
   ) : (
     SAMPLE_COLORS.map((c) => <View key={c} style={{ flex: 1, backgroundColor: c }} />)
   );
-  const tile = (key: string, name: string, look: { matrix?: ColorMatrix | null; lut?: string }): ReactNode => (
+  const tile = (key: string, name: string, look: { matrix?: ColorMatrix | null; lut?: string; fx?: number[] | null }): ReactNode => (
     <Pressable
       key={key}
       onPress={() => onChange(key)}
@@ -146,7 +147,7 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
       </View>
 
       <View style={styles.tabs}>
-        {(['Filters', 'Adjust', 'Presets'] as const).map((t) => (
+        {(['Effects', 'Filters', 'Adjust', 'Presets'] as const).map((t) => (
           <Pressable key={t} onPress={() => setTab(t)} hitSlop={8} accessibilityRole="tab" accessibilityState={{ selected: tab === t }}>
             <Text style={[styles.tab, tab === t && styles.tabOn]}>{t}</Text>
             <View style={[styles.tabLine, tab === t && { backgroundColor: ACCENT }]} />
@@ -205,7 +206,7 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
                   accessibilityLabel={`Preset ${p.name}. Hold to delete`}
                 >
                   <View style={[camera.filterThumb, styles.thumb, missing && { opacity: 0.4 }]}>
-                    <LookView matrix={presetMatrix(p)} lut={p.look.endsWith('.lut') ? p.look : undefined} style={StyleSheet.absoluteFill}>
+                    <LookView matrix={presetMatrix(p)} fx={fxList(p.look, p.amount / 100)} lut={p.look.endsWith('.lut') ? p.look : undefined} style={StyleSheet.absoluteFill}>
                       {picture}
                     </LookView>
                   </View>
@@ -246,15 +247,24 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
         <>
       {value !== 'Original' && <BeautySlider name="Strength" value={luts.amountOf(value)} onChange={(v) => luts.setAmount(value, v)} />}
 
-      <ScrollView ref={row} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={camera.filterRow}>
-        <Pressable onPress={add} style={camera.filterItem} accessibilityRole="button" accessibilityLabel="Import a .cube LUT">
-          <View style={[camera.filterThumb, styles.add]}>
-            <AnimatedIcon icon={FilePlus} size={22} color={ACCENT} trigger={importing} />
-          </View>
-          <Text style={camera.filterName}>Import</Text>
-        </Pressable>
-        {FILTERS.map((f) => tile(f.name, f.name, { matrix: f.matrix }))}
-        {luts.luts.map((l) => tile(l.path, l.name, { lut: l.path }))}
+      <ScrollView key={tab} ref={row} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={camera.filterRow}>
+        {tab === 'Effects' ? (
+          <>
+            {tile('Original', 'Original', {})}
+            {EFFECTS.map((e) => tile(e.name, e.name, { matrix: e.matrix, fx: fxList(e.name) }))}
+          </>
+        ) : (
+          <>
+            <Pressable onPress={add} style={camera.filterItem} accessibilityRole="button" accessibilityLabel="Import a .cube LUT">
+              <View style={[camera.filterThumb, styles.add]}>
+                <AnimatedIcon icon={FilePlus} size={22} color={ACCENT} trigger={importing} />
+              </View>
+              <Text style={camera.filterName}>Import</Text>
+            </Pressable>
+            {FILTERS.map((f) => tile(f.name, f.name, { matrix: f.matrix }))}
+            {luts.luts.map((l) => tile(l.path, l.name, { lut: l.path }))}
+          </>
+        )}
       </ScrollView>
       <Text style={styles.hint}>Hold a look to see it full screen</Text>
         </>
@@ -267,7 +277,7 @@ const styles = StyleSheet.create({
   name: { maxWidth: 84, textAlign: 'center' },
   item: { width: 84 },
   thumb: { width: 78, height: 96, borderRadius: 12 },
-  tabs: { flexDirection: 'row', justifyContent: 'center', gap: 36 },
+  tabs: { flexDirection: 'row', justifyContent: 'center', gap: 28 },
   tab: { color: '#CCC', fontSize: 15, fontWeight: '600', paddingBottom: 4 },
   tabOn: { color: ACCENT },
   tabLine: { height: 2, borderRadius: 1, backgroundColor: 'transparent' },

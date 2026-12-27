@@ -6,7 +6,9 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.Bitmap
+import android.graphics.BlendMode
 import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
 import android.os.SystemClock
 import android.os.Build
 import android.view.SurfaceView
@@ -96,20 +98,21 @@ class LookView(context: Context, appContext: AppContext) : ExpoView(context, app
   override fun onDetachedFromWindow() {
     glide.stop()
     removeCallbacks(track)
+    removeCallbacks(move)
     viewTreeObserver.removeOnGlobalLayoutListener(watchPreviews)
     super.onDetachedFromWindow()
   }
 
   private var smooth = 0f
   private var shape: ShapeAmounts? = null
-  private var face: Array<PointF>? = null // in this view's pixels, softened over a few frames
+  private var faces: List<Array<PointF>>? = null // in this view's pixels, softened over a few frames
   private var faceSeen = 0L
   private var finding = false
 
   // About 12 times a second: copy the preview, find the face, move the warps.
   private val track = object : Runnable {
     override fun run() {
-      if (shape?.any != true) return
+      if (!wantsFaces) return
       findFace()
       postDelayed(this, 80)
     }
@@ -124,9 +127,44 @@ class LookView(context: Context, appContext: AppContext) : ExpoView(context, app
   /** Face shape amounts (slim, V face, chin, eyes, nose), each 0 to 1. Needs Android 13. */
   fun setShape(values: FloatArray?) {
     shape = values?.let { ShapeAmounts(it) }
+    follow()
+  }
+
+  private var makeup: MakeupLook? = null
+  private var makeupMap: Bitmap? = null
+  private var makeupOf: Any? = null // the faces and makeup the map was drawn for
+
+  /** Lipstick and blush, see MakeupLook, or null for none. Needs Android 13. */
+  fun setMakeup(values: FloatArray?) {
+    makeup = Makeup.of(values)
+    follow()
+  }
+
+  private val wantsFaces get() = shape?.any == true || makeup != null
+
+  /** Starts or stops looking for faces, as the shape and makeup need. */
+  private fun follow() {
     removeCallbacks(track)
-    if (shape?.any == true && Build.VERSION.SDK_INT >= 33) post(track) else face = null
+    if (wantsFaces && Build.VERSION.SDK_INT >= 33) post(track) else faces = null
     updateEffect()
+  }
+
+  /** The makeup step for the faces now, or null. The map is drawn again only when a face or the makeup changed. */
+  @androidx.annotation.RequiresApi(33)
+  private fun makeupEffect(): RenderEffect? {
+    val look = makeup
+    val points = faces
+    if (look == null || points == null || width == 0 || height == 0) {
+      makeupOf = null
+      return null
+    }
+    val scale = 480f / maxOf(width, height)
+    val key = points to look
+    val map = makeupMap?.takeIf { makeupOf == key } ?: Makeup.map(points, look, (width * scale).toInt(), (height * scale).toInt(), scale).also {
+      makeupMap = it // the old one may still be in use by the last effect, so it is left to the garbage collector
+      makeupOf = key
+    }
+    return Makeup.liveEffect(map, scale, look)
   }
 
   private fun findFace() {
@@ -151,13 +189,11 @@ class LookView(context: Context, appContext: AppContext) : ExpoView(context, app
       small.recycle()
       val now = SystemClock.uptimeMillis()
       if (found != null) {
-        found.forEach { it.set(it.x / scale + left, it.y / scale + top) }
-        val old = face
-        // Move most of the way to the new points: steady, but still follows the face.
-        face = if (old == null) found else Array(found.size) { i -> PointF(old[i].x + (found[i].x - old[i].x) * 0.6f, old[i].y + (found[i].y - old[i].y) * 0.6f) }
+        found.forEach { face -> face.forEach { it.set(it.x / scale + left, it.y / scale + top) } }
+        faces = FaceShape.follow(faces, found)
         faceSeen = now
       } else if (now - faceSeen > 500) {
-        face = null
+        faces = null
       }
       updateEffect()
     }
@@ -179,20 +215,77 @@ class LookView(context: Context, appContext: AppContext) : ExpoView(context, app
     updateEffect()
   }
 
+  private var compare = 0f
+
+  /**
+   * Before and after: left of this share of the width the picture shows as it comes, with no look. 0 is off.
+   * Needs Android 13.
+   */
+  fun setCompare(share: Float) {
+    val was = compare > 0f
+    compare = share.coerceIn(0f, 1f)
+    if (was != compare > 0f) setMatrix(matrix) // the matrix moves into the effect, or back out of it
+    updateEffect()
+  }
+
+  /** While comparing, the colour matrix has to be a step of the effect, so that it can be left off on one side. */
+  private val matrixInEffect get() = (lut != null || compare > 0f) && Build.VERSION.SDK_INT >= 33
+
+  private var fx: FloatArray? = null
+
+  /** The amounts of an effect, see Fx. Needs Android 13. */
+  fun setFx(values: FloatArray?) {
+    fx = Fx.of(values)
+    removeCallbacks(move)
+    if (fx != null && Build.VERSION.SDK_INT >= 33) post(move)
+    updateEffect()
+  }
+
+  // Grain, dust and light move about 24 times a second, but only over a live camera. The small pictures of the filter
+  // list stand still.
+  private val move = object : Runnable {
+    override fun run() {
+      if (fx == null || cameraViews().isEmpty()) return
+      updateEffect()
+      postDelayed(this, 42)
+    }
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    if (fx != null || compare > 0f || makeup != null) updateEffect()
+  }
+
   private fun updateEffect() {
     if (Build.VERSION.SDK_INT < 33) return
     val table = lut
     // Imported colours come before the matrix, as in saved files, so then both are steps of the effect.
-    val colours = if (table == null) null else table.liveEffect(lutAmount).let { first ->
-      matrix?.let { RenderEffect.createChainEffect(RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(it)), first) } ?: first
+    val tint = matrix?.takeIf { matrixInEffect }?.let { RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(it)) }
+    val colours = if (table == null) tint else table.liveEffect(lutAmount).let { first ->
+      tint?.let { RenderEffect.createChainEffect(it, first) } ?: first
     }
     val amounts = shape
-    val points = face
+    val points = faces
     val warp = if (amounts != null && amounts.any && points != null) FaceShape.warps(points, amounts).let { FaceShape.liveEffect(it.first, it.second) } else null
     val soft = if (smooth > 0f) Beauty.liveEffect(smooth, resources.displayMetrics.density) else null
-    // The shape changes first, then the skin is smoothed.
-    val effect = listOfNotNull(colours, warp, soft).reduceOrNull { done, next -> RenderEffect.createChainEffect(next, done) }
-    super.setRenderEffect(effect)
+    // Makeup goes on the picture as it comes, where the face points were found. Then the shape changes, then the
+    // skin is smoothed.
+    val effect = listOfNotNull(makeupEffect(), colours, warp, soft).reduceOrNull { done, next -> RenderEffect.createChainEffect(next, done) }
+    val effectNow = fx?.takeIf { width > 0 && height > 0 }
+    val done = if (effectNow == null) effect else Fx.liveEffect(effectNow, width.toFloat(), height.toFloat(), Fx.time(System.nanoTime()), effect)
+    super.setRenderEffect(if (done == null || compare <= 0f || width == 0) done else split(done))
+  }
+
+  /** The look on the right of the compare line, and the picture as it comes on the left. */
+  @androidx.annotation.RequiresApi(33)
+  private fun split(look: RenderEffect): RenderEffect {
+    fun side(keepLeft: Boolean) = RuntimeShader(SIDE).apply {
+      setFloatUniform("edge", compare * width)
+      setFloatUniform("left", if (keepLeft) 1f else 0f)
+    }
+    val before = RenderEffect.createRuntimeShaderEffect(side(true), "content")
+    val after = RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(side(false), "content"), look)
+    return RenderEffect.createBlendModeEffect(before, after, BlendMode.SRC_OVER)
   }
 
   // React Native clears the effect after every update of the view, because it only knows its own filters.
@@ -200,8 +293,8 @@ class LookView(context: Context, appContext: AppContext) : ExpoView(context, app
 
   fun setMatrix(new: FloatArray?) {
     matrix = new
-    paint = if (lut != null && Build.VERSION.SDK_INT >= 33) null else new?.let { Paint().apply { colorFilter = ColorMatrixColorFilter(it) } }
-    if (lut != null) updateEffect()
+    paint = if (matrixInEffect) null else new?.let { Paint().apply { colorFilter = ColorMatrixColorFilter(it) } }
+    if (matrixInEffect) updateEffect()
     invalidate()
   }
 
@@ -229,6 +322,7 @@ class LookView(context: Context, appContext: AppContext) : ExpoView(context, app
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalLayoutListener(watchPreviews)
     useTexturePreview(this, null)
+    if (fx != null) post(move)
   }
 
   override fun onViewAdded(child: View) {
@@ -249,6 +343,18 @@ class LookView(context: Context, appContext: AppContext) : ExpoView(context, app
     } else if (view is ViewGroup) {
       for (i in 0 until view.childCount) useTexturePreview(view.getChildAt(i), camera)
     }
+  }
+
+  private companion object {
+    /** Keeps one side of a line and makes the other side see-through. */
+    const val SIDE = """
+      uniform shader content;
+      uniform float edge;
+      uniform float left;
+      half4 main(float2 p) {
+        return (p.x < edge) == (left > 0.5) ? content.eval(p) : half4(0.0);
+      }
+    """
   }
 
   /** The cameras anywhere inside this view, also inside wrapper views. */

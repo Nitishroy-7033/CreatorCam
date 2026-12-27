@@ -1,6 +1,7 @@
 import { Activity, AudioLines, BarChart3, FlipHorizontal,
-  Hand, Focus, Palette, Rows3, ScrollText, Type, Columns2, LayoutGrid, Shapes, Squircle, Crop, FileVideo, Film, Gauge, Headphones, Hourglass, Mic, MicVocal, Smartphone, SlidersVertical, Timer, Video } from 'lucide-react-native';
+  Hand, Focus, Palette, Rows3, ScrollText, Type, Columns2, LayoutGrid, Shapes, Squircle, Crop, FileVideo, Film, Gauge, Headphones, Hourglass, Lock, Mic, MicVocal, Smartphone, SlidersVertical, Timer, Video } from 'lucide-react-native';
 
+import { askForNotices } from '../askForNotices';
 import { useCameraSettings } from '../CameraSettings';
 import { StagedList } from '../components/StagedList';
 import { StreamSection } from '../components/ObsRow';
@@ -10,7 +11,7 @@ import type { TabProps } from './types';
 
 /** Settings that only change videos. */
 export function VideoTab({ link }: TabProps) {
-  const { recordAudio } = useCameraSettings();
+  const { recordAudio, backgroundRecording } = useCameraSettings();
   return (
     <StagedList>
       <Section title="PICTURE">
@@ -63,7 +64,8 @@ export function VideoTab({ link }: TabProps) {
 
       <Section title="RECORDING">
         {link('stopAfter', Hourglass, 'Stop Recording After', { hint: 'Pauses do not count' })}
-        <ToggleRow k="keepAwake" icon={Smartphone} title="Keep Screen Awake" hint="Off: the screen can go dark, which ends the video" last />
+        <ToggleRow k="keepAwake" icon={Smartphone} title="Keep Screen Awake" hint={backgroundRecording ? 'Off: the screen can go dark while the video goes on' : 'Off: the screen can go dark, which ends the video'} />
+        <ToggleRow k="backgroundRecording" icon={Lock} title="Background Recording" hint="Keeps recording after you lock the screen. Not for Slow Motion" allow={askForNotices} last />
       </Section>
     </StagedList>
   );

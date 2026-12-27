@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 
 import { deleteLut, importLut } from '../../../../modules/camera-looks/index';
+import { effectMatrix, effectSmooth, fxList } from './effects';
 import { type ColorMatrix, filterMatrix } from './filters';
 
 /** A colour look the user brought in from a .cube file. `path` is its place inside the app and also its id. */
@@ -58,10 +59,14 @@ export function useLuts() {
     setAmount: (key: string, value: number) => setAmounts((all) => ({ ...all, [key]: Math.max(0, Math.min(100, value)) })),
     /** The colour matrix of a built-in filter at its strength, or null. */
     matrixOf: (key: string): ColorMatrix | null => {
-      const matrix = filterMatrix(key);
+      const matrix = filterMatrix(key) ?? effectMatrix(key);
       const t = amountOf(key) / 100;
       return matrix && t > 0 ? matrix.map((v, i) => IDENTITY[i] + (v - IDENTITY[i]) * t) : null;
     },
+    /** What an effect draws on top of its colours, at its strength, or null. */
+    fxOf: (key: string) => fxList(key, amountOf(key) / 100),
+    /** How much an effect softens skin, 0 to 1. */
+    smoothOf: (key: string) => effectSmooth(key, amountOf(key) / 100),
     /** Lets the user pick a .cube file. Gives the new look, or null when nothing was picked. */
     add: async (): Promise<SavedLut | null> => {
       const picked = await importLut();

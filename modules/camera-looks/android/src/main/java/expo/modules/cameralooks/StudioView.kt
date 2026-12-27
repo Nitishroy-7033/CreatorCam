@@ -1,7 +1,11 @@
 package expo.modules.cameralooks
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PointF
@@ -19,6 +23,7 @@ import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.media.MediaActionSound
 import android.net.Uri
+import android.os.PowerManager
 import android.util.Range
 import android.util.Size
 import android.view.OrientationEventListener
@@ -59,8 +64,6 @@ import androidx.camera.view.PreviewView
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
@@ -245,8 +248,8 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     val owner = appContext.currentActivity as? LifecycleOwner ?: return
     release()
     guide.mirrored = front
-    if (mode == "Dual Video") return bindTwo(provider, owner)
-    if (mode in ENGINE_MODES) return bindVideo(provider, owner)
+    if (mode == "Dual Video") return bindTwo(provider, ownerFor(owner))
+    if (mode in ENGINE_MODES) return bindVideo(provider, ownerFor(owner))
 
     val wide = AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
     val normal = AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
@@ -375,11 +378,6 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     )
     camera = pair.cameras.firstOrNull()
     camera?.cameraControl?.enableTorch(torch)
-    if (watched !== owner) {
-      watched?.lifecycle?.removeObserver(leaving)
-      owner.lifecycle.addObserver(leaving)
-      watched = owner
-    }
     turns.enable()
     if (recordSound) Microphones.link(context, values.mic)
     onStudio(mapOf("kind" to "ready", "raw" to false))
@@ -435,6 +433,13 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     engine?.tools = tools
   }
 
+  /** Before and after in the liveLook modes: the left share of the screen that shows the camera with no look. */
+  var compare = 0f
+    set(new) {
+      field = new
+      engine?.compare = new
+    }
+
   /** The watermark for videos, or null for none. */
   var stamp: String? = null
     set(new) {
@@ -445,10 +450,11 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
   private fun applyVideo() {
     val engine = engine ?: return
     val lut = values.lut?.let { Lut.load(it) }
-    engine.look = VideoLook(values.matrix, values.smooth, values.shape?.let { ShapeAmounts(it) }, lut, values.lutAmount)
+    engine.look = VideoLook(values.matrix, values.smooth, values.shape?.let { ShapeAmounts(it) }, lut, values.lutAmount, Fx.of(values.fx), values.cut, Makeup.of(values.makeup))
     engine.mirrorFront = values.mirrorFront
     engine.stamp = stamp
     engine.tools = tools
+    engine.compare = compare
     engine.blur = if (mode == "Video Portrait") blur else null
     engine.steady = when {
       !VideoEngine.canSteady(context) -> 0f
@@ -508,8 +514,44 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
   }
 
   // The camera stops when the app leaves the screen. End the clip there, or only its sound would go on.
-  private var watched: LifecycleOwner? = null
-  private val leaving = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) endClip() }
+  // With Background Recording, a locked screen does not count as leaving.
+  private var cameraOwner: CameraOwner? = null
+
+  private fun ownerFor(activity: LifecycleOwner): CameraOwner {
+    cameraOwner?.let { if (it.activity === activity) return it else it.close() }
+    return CameraOwner(activity, stays = { goesOn() }, onLeave = { endClip() }).also { cameraOwner = it }
+  }
+
+  private fun goesOn(): Boolean {
+    if (clip == null || !RecordService.running) return false
+    return isLocked() || !context.getSystemService(PowerManager::class.java).isInteractive
+  }
+
+  /** Unlocked, but another app is in front: that is leaving after all. */
+  private val unlocked = object : BroadcastReceiver() {
+    override fun onReceive(c: Context, intent: Intent) {
+      postDelayed({ if (cameraOwner?.holding == true && !isLocked()) endClip() }, 2000)
+    }
+  }
+  private var listensForUnlock = false
+
+  private fun isLocked() = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+  private fun stayBehindLock(on: Boolean) {
+    if (on == listensForUnlock) return
+    listensForUnlock = on
+    if (!on) {
+      context.unregisterReceiver(unlocked)
+      RecordService.end(context)
+      return
+    }
+    ContextCompat.registerReceiver(context, unlocked, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_NOT_EXPORTED)
+    runCatching { RecordService.start(context) { endClip() } }.onFailure {
+      android.util.Log.w("StudioView", "no background recording", it)
+      stayBehindLock(false)
+      onStudio(mapOf("kind" to "notice", "message" to "Background recording could not start. Locking the screen ends this video."))
+    }
+  }
 
   private fun openEngine(): VideoEngine {
     engine?.let { return it }
@@ -579,11 +621,6 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     uses = listOf(live)
     camera = provider.bindToLifecycle(owner, selector(front), live)
     camera?.cameraControl?.enableTorch(torch)
-    if (watched !== owner) {
-      watched?.lifecycle?.removeObserver(leaving)
-      owner.lifecycle.addObserver(leaving)
-      watched = owner
-    }
     turns.enable()
     if (recordSound) Microphones.link(context, values.mic)
     onStudio(mapOf("kind" to "ready", "raw" to false))
@@ -635,6 +672,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     engine.record(made)
     clip = made
     emptyWaits = 0
+    if (values.background) stayBehindLock(true)
     if (recordSound && !made.hasSound) onStudio(mapOf("kind" to "hint", "message" to "Recording without sound"))
   }
 
@@ -683,6 +721,8 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     clip = null
     ending = false
     keepScreenOn = false
+    cameraOwner?.letGo()
+    stayBehindLock(false)
     val promise = videoDone
     videoDone = null
     if (promise != null) {
@@ -721,8 +761,6 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     swapAgain = false
     gyro(false)
     turns.disable()
-    watched?.lifecycle?.removeObserver(leaving)
-    watched = null
     endClip()
     recording?.stop()
     recording = null
@@ -732,6 +770,8 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     keepScreenOn = false
     Microphones.unlink(context)
     release()
+    cameraOwner?.close()
+    cameraOwner = null
     started = ""
   }
 

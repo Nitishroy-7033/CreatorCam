@@ -50,6 +50,12 @@ class VideoLook(
   /** An imported colour table, used before the matrix, and how much of it (0 to 1). */
   val lut: Lut? = null,
   val lutAmount: Float = 1f,
+  /** The amounts of an effect, see Fx, or null for none. */
+  val fx: FloatArray? = null,
+  /** Width divided by height of the part that shows and is saved. An effect fills exactly this part. 0 is all. */
+  val cut: Float = 0f,
+  /** Lipstick and blush, or null for none. */
+  val makeup: MakeupLook? = null,
 )
 
 /**
@@ -133,6 +139,11 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   }
   /** Zebra, focus peaking and the histogram: screen only. */
   @Volatile var tools = ProTools()
+  /**
+   * Before and after: the screen left of this share of its width shows the camera with no look at all. 0 is off.
+   * The file never has it.
+   */
+  @Volatile var compare = 0f
   /** Called on the engine's thread about 8 times a second with 64 counts, dark to bright, while the histogram is on. */
   var onHistogram: (IntArray) -> Unit = {}
   /** Stabilization: the share of the picture cut away on each side to make room for it. 0 turns it off. */
@@ -343,6 +354,14 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   @Volatile internal var calmLimit = 1080
   private var clean: Canvas? = null // the newest camera picture with less grain, before any look
   private var cleanBefore: Canvas? = null
+  private var glowIn: Canvas? = null // the camera very small, and that made soft: what shines in an effect
+  private var glow: Canvas? = null
+  private var glowReady = false
+  // For the effects: how this picture is held, when it was taken, and which middle part of it they fill.
+  private var fxHeld = 0
+  private var fxTime = 0f
+  private var fxX = 1f
+  private var fxY = 1f
   private var cleanOf: Input? = null // the camera `clean` came from. Null when it is not in use.
 
   /**
@@ -423,6 +442,9 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     try {
       current(out)
       val held = streamHeld
+      fxX = cutX
+      fxY = cutY
+      fxHeld = held
       val unmirror = front && !mirrorFront
       if (simple && size.width <= 1080) copy(done!!, out, cut(fileTurn(held, unmirror)), size.height.toFloat())
       else drawCamera(boxed, Draw(out.width, out.height, cut(fileTurn(held, false)), size.height.toFloat(), done,
@@ -434,6 +456,29 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       cutX = keepX
       cutY = keepY
     }
+  }
+
+  /** The effects fill what the screen shows, which is also what a clip saves. */
+  private fun aimEffects(look: VideoLook, time: Long) {
+    val whole = size.width.toFloat() / size.height
+    val shape = if (look.cut > 0f) look.cut else whole
+    fxX = minOf(1f, shape / whole)
+    fxY = minOf(1f, whole / shape)
+    fxHeld = clip?.held ?: 0
+    fxTime = Fx.time(time)
+  }
+
+  /** The soft copy of the camera that shines in an effect. While a camera is swapped, the last one stays. */
+  private fun shine(from: Input) {
+    val w = size.width / 8
+    val h = size.height / 8
+    val sharp = glowIn ?: canvas(w, h).also { glowIn = it }
+    into(sharp)
+    drawCamera(from, Draw(w, h, plain = true))
+    val soft = glow ?: canvas(w, h).also { glow = it }
+    into(soft)
+    disc(sharp, null, Fx.GLOW_SIZE * 1.3f * w)
+    glowReady = true
   }
 
   /**
@@ -616,7 +661,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     val shape = look.shape?.takeIf { it.any }
     if (from != null) {
       calm(from)
-      if (shape != null) lookForFace(from) else face = null
+      if (shape != null || look.makeup != null) lookForFace(from) else faces = null
       if (blur != null) lookForPerson(from) else person = 0f
     }
     // Smoothing needs the finished colours around each point, so it works from a stored picture. Without it the
@@ -626,8 +671,10 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     val boxed = if (pair != null && pair.swap) other!! else from
     if (pair != null) paintBehind(if (pair.swap) from!! else other!!)
     dualNow = pair
+    aimEffects(look, time)
+    if (look.fx != null && look.fx[Fx.GLOW] > 0f && boxed != null) shine(boxed)
     val done = if (look.smooth > 0f) paint(boxed) else null
-    val simple = done != null && box == null && pair == null && person == 0f
+    val simple = done != null && look.fx == null && box == null && pair == null && person == 0f
     val front = boxed?.front ?: heldFront
     val writer = clip
     val out = file
@@ -646,6 +693,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       }
     }
     drawStream(boxed, done, simple, front)
+    aimEffects(look, time)
     // The file comes first. When it took most of this frame's time, the screen skips one, but never two in a row.
     val skip = writer != null && !skipped && System.nanoTime() - began > 18_000_000
     skipped = skip
@@ -653,8 +701,9 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       current(it)
       EGL14.eglSwapInterval(display, 0) // a busy screen must never hold up the recording
       val turn = fill(it)
-      if (simple && it.width <= done!!.height) copy(done, it, turn, it.height / turn[5])
-      else drawCamera(boxed, Draw(it.width, it.height, turn, it.height / turn[5], done))
+      val compare = compare
+      if (simple && compare <= 0f && it.width <= done!!.height) copy(done, it, turn, it.height / turn[5])
+      else drawCamera(boxed, Draw(it.width, it.height, turn, it.height / turn[5], done, compare = compare))
       val tools = tools
       if (tools.any) drawTools(it, tools)
       EGL14.eglSwapBuffers(display, it.surface)
@@ -818,6 +867,8 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     /** Turn only the camera around, for a front camera that is saved unmirrored. */
     val flipX: Boolean = false,
     val flipY: Boolean = false,
+    /** Left of this share of the width, only the camera as it comes. */
+    val compare: Float = 0f,
   )
 
   private fun drawCamera(from: Input?, draw: Draw) {
@@ -834,6 +885,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     GLES20.glUniformMatrix4fv(step["uTurn"], 1, false, from?.turn ?: SAME, 0)
     GLES20.glUniformMatrix4fv(step["uPlace"], 1, false, draw.turn, 0)
     GLES20.glUniform2f(step["uFlip"], if (draw.flipX) -1f else 1f, if (draw.flipY) -1f else 1f)
+    GLES20.glUniform1f(step["uCompare"], draw.compare)
 
     // The camera's own picture lies on its side. Cut the middle out when its shape is not the wanted one.
     val have = if (from == null) 1f else from.size.height.toFloat() / from.size.width
@@ -912,12 +964,41 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     val m = if (draw.plain) PLAIN else look.matrix ?: PLAIN
     GLES20.glUniformMatrix3fv(step["uColour"], 1, false, floatArrayOf(m[0], m[5], m[10], m[1], m[6], m[11], m[2], m[7], m[12]), 0)
     GLES20.glUniform3f(step["uAdd"], m[4] / 255f, m[9] / 255f, m[14] / 255f)
-    val points = face
+    val points = faces
+    // Makeup: the map of where it goes lies over the camera picture, so the face warps move it with the face.
+    val paint = look.makeup?.takeIf { !draw.plain && points != null }
+    if (paint != null) loadMakeup(points!!, paint)
+    step.extra("uMakeup", 11, if (paint != null) makeupTexture else 0)
+    GLES20.glUniform1i(step["uMakeupOn"], if (paint == null) 0 else 1)
+    if (paint != null) {
+      GLES20.glUniform3fv(step["uLip"], 1, paint.lip, 0)
+      GLES20.glUniform3fv(step["uLipSet"], 1, paint.lipSet, 0)
+      GLES20.glUniform3fv(step["uBlush"], 1, paint.blush, 0)
+      GLES20.glUniform1f(step["uBlushAmount"], paint.blushAmount)
+    }
     val shape = look.shape?.takeIf { it.any && !draw.plain }
     // While a picture is held its face does not move, so the warps stay with it.
     val warps = if (shape != null && points != null) FaceShape.warps(points, shape) else null
     GLES20.glUniform1i(step["uWarps"], if (warps == null) 0 else 1)
     GLES20.glUniform2f(step["uSize"], size.width.toFloat(), size.height.toFloat())
+
+    // Effects
+    val fx = if (draw.alone) null else look.fx
+    GLES20.glUniform1i(step["uFxOn"], if (fx == null) 0 else 1)
+    val shines = fx != null && glowReady
+    step.extra("uGlow", 10, if (shines) glow!!.texture else 0)
+    if (fx != null) {
+      val side = fxHeld % 180 != 0
+      val w = size.width * fxX
+      val h = size.height * fxY
+      GLES20.glUniform1i(step["uFxSide"], if (side) 1 else 0)
+      GLES20.glUniform2f(step["uFxPart"], fxX, fxY)
+      GLES20.glUniform2f(step["uArea"], if (side) h else w, if (side) w else h)
+      GLES20.glUniform1f(step["uTime"], fxTime)
+      GLES20.glUniform4fv(step["uFxA"], 1, fx, 0)
+      GLES20.glUniform4fv(step["uFxB"], 1, fx, 4)
+      GLES20.glUniform4f(step["uFxC"], fx[8], fx[9], if (shines) fx[10] else 0f, fx[11])
+    }
     if (warps != null) {
       GLES20.glUniform4fv(step["uCircles"], FaceShape.SLOTS, warps.first, 0)
       GLES20.glUniform4fv(step["uMoves"], FaceShape.SLOTS, warps.second, 0)
@@ -966,6 +1047,27 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     GLES20.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES20.GL_CLAMP_TO_EDGE)
     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     lutLoaded = table
+  }
+
+  private var makeupTexture = 0
+  private var makeupOf: Any? = null // the faces and makeup the map was drawn for
+
+  /** Draws the makeup map again when a face or the makeup changed. Faces come about 12 times a second. */
+  private fun loadMakeup(points: List<Array<PointF>>, paint: MakeupLook) {
+    val key = points to paint
+    if (makeupOf == key) return
+    makeupOf = key
+    // The points count y upward, and so do the rows of an OpenGL picture, so the map needs no turning.
+    val scale = 480f / maxOf(size.width, size.height)
+    val map = Makeup.map(points, paint, (size.width * scale).toInt(), (size.height * scale).toInt(), scale)
+    val fresh = makeupTexture == 0
+    if (fresh) makeupTexture = IntArray(1).also { GLES20.glGenTextures(1, it, 0) }[0]
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE11)
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, makeupTexture)
+    android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, map, 0)
+    if (fresh) smoothEdges(GLES20.GL_TEXTURE_2D)
+    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    map.recycle()
   }
 
   private var back = 0
@@ -1125,7 +1227,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
 
   // ---------------------------------------------------------------- faces
 
-  private var face: Array<PointF>? = null // in finished-picture pixels, y going up as OpenGL counts
+  private var faces: List<Array<PointF>>? = null // in finished-picture pixels, y going up as OpenGL counts
   private var faceSeen = 0L
   private var faceAsked = 0L
   private var finding = false
@@ -1149,13 +1251,10 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
         finding = false
         val seen = SystemClock.uptimeMillis()
         if (found != null) {
-          found.forEach { it.set(it.x / scale, (h - it.y) / scale) }
-          val old = face
-          face = if (old == null) found else Array(found.size) { i ->
-            PointF(old[i].x + (found[i].x - old[i].x) * 0.6f, old[i].y + (found[i].y - old[i].y) * 0.6f)
-          }
+          found.forEach { face -> face.forEach { it.set(it.x / scale, (h - it.y) / scale) } }
+          faces = FaceShape.follow(faces, found)
           faceSeen = seen
-        } else if (seen - faceSeen > 500) face = null
+        } else if (seen - faceSeen > 500) faces = null
       }
     }
   }
@@ -1250,11 +1349,14 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   private fun dropCanvases() {
     if (display == EGL14.EGL_NO_DISPLAY) return
     idleNow()
-    for (c in listOfNotNull(seen, tiny, first, second, small, still, stillSmall, stillSoft, asked, seenIn, fine, low, far, farRough, otherPicture, clean, cleanBefore)) {
+    for (c in listOfNotNull(seen, tiny, first, second, small, still, stillSmall, stillSoft, asked, seenIn, fine, low, far, farRough, otherPicture, clean, cleanBefore, glowIn, glow)) {
       GLES20.glDeleteFramebuffers(1, intArrayOf(c.frame), 0)
       GLES20.glDeleteTextures(1, intArrayOf(c.texture), 0)
     }
     seen = null
+    glowIn = null
+    glow = null
+    glowReady = false
     clean = null
     cleanBefore = null
     cleanOf = null
@@ -1276,7 +1378,8 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     person = 0f
     heldSince = 0L
     fadeSince = 0L
-    face = null
+    faces = null
+    makeupOf = null
   }
 
   /** `fine` keeps four times as many steps between dark and bright, for pictures that are mixed again and again. */
@@ -1457,7 +1560,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     /**
      * Draws the finished picture in one go. In order: where this point is in the camera picture (box, face warps), the
      * camera or the held picture there, the blurred background, imported colours, the colour matrix, skin smoothing,
-     * and last the picture behind the box.
+     * the picture behind the box, and last the effect (see Fx) over everything.
      */
     const val CAMERA = """#version 300 es
       #extension GL_OES_EGL_image_external_essl3 : require
@@ -1500,27 +1603,71 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
       uniform vec3 uAdd;
       uniform int uWarps;
       uniform vec2 uSize;
-      uniform vec4 uCircles[10];
-      uniform vec4 uMoves[10];
+      uniform vec4 uCircles[30];
+      uniform vec4 uMoves[30];
+      uniform float uCompare;
+      uniform sampler2D uMakeup;
+      uniform int uMakeupOn;
+      uniform vec3 uLip;
+      uniform vec3 uLipSet;
+      uniform vec3 uBlush;
+      uniform float uBlushAmount;
+      uniform int uFxOn;
+      uniform int uFxSide;
+      uniform vec2 uFxPart;
+      uniform sampler2D uGlow;
       in vec2 vAt;
       out vec4 result;
 
       $STEADY
+      ${Fx.CORE}
+      ${Makeup.PAINT}
+
+      // From a place in the whole upright picture to one in the part the effect fills, seen as the phone is held.
+      vec2 fxTo(vec2 place) {
+        vec2 q = (place - 0.5) / uFxPart + 0.5;
+        q.y = 1.0 - q.y;
+        return uFxSide == 1 ? q.yx : q;
+      }
+      vec2 fxFrom(vec2 q) {
+        if (uFxSide == 1) q = q.yx;
+        q.y = 1.0 - q.y;
+        return (q - 0.5) * uFxPart + 0.5;
+      }
+      // Before and after: true on the side of the screen that shows the camera with no look.
+      bool bare = false;
+      vec4 finish(vec3 rgb, vec2 q) { return vec4(uFxOn == 1 && !bare ? fxPaint(rgb, q) : rgb, 1.0); }
 
       vec3 camera(vec2 at) {
         if (uCalmed == 1) return texture(uClean, at).rgb;
         return texture(uPicture, (uTurn * vec4(at, 0.0, 1.0)).xy).rgb;
       }
+      // The camera at a place of its upright picture, with the shaking taken out.
+      vec3 take(vec2 at) {
+        vec2 from = uCalmed == 1 ? at : steady((at - 0.5) * uPart + 0.5);
+        if (uSpread.x == 0.0) return camera(from);
+        vec2 other = vec2(uSpread.x, -uSpread.y);
+        return 0.25 * (camera(from + uSpread) + camera(from - uSpread) + camera(from + other) + camera(from - other));
+      }
 
       void main() {
         vec2 place = (uPlace * vec4(vAt, 0.0, 1.0)).xy;
+        vec2 q = vec2(0.0);
+        vec2 split = vec2(0.0);
+        bare = vAt.x < uCompare;
+        if (uFxOn == 1 && !bare) {
+          q = fxTo(place);
+          vec2 m = fxMove(q);
+          place = fxFrom(m);
+          split = fxFrom(m + vec2(fxSplit(), 0.0)) - place;
+        }
         vec2 whole = place; // in the camera picture, before the face warps
         float inside = 1.0;
         vec3 behind = vec3(0.0);
         if (uBoxed == 1) {
           vec2 p = (place - uBox.xy) * uSize;
-          vec2 q = abs(p) - uBox.zw + uRound;
-          float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRound;
+          vec2 e = abs(p) - uBox.zw + uRound;
+          float d = length(max(e, 0.0)) + min(max(e.x, e.y), 0.0) - uRound;
           inside = clamp(0.5 - d / uEdge, 0.0, 1.0);
           // The picture behind fills its area, cut to fit like the box.
           vec2 rel = (place - uBackArea.xy) / uBackArea.zw;
@@ -1532,32 +1679,30 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
             float db = length(max(qb, 0.0)) + min(max(qb.x, qb.y), 0.0) - uBackRound;
             behind *= clamp(0.5 - db / uEdge, 0.0, 1.0);
           }
-          if (inside <= 0.0) { result = vec4(behind, 1.0); return; }
+          if (inside <= 0.0) { result = finish(behind, q); return; }
           whole = p / (2.0 * uBox.zw) * uBoxPart + 0.5;
         }
         whole = (whole - 0.5) * uFlip + 0.5;
         vec2 at = whole;
-        if (uWarps == 1) {
+        if (uWarps == 1 && !bare) {
           vec2 p = at * uSize;
           vec2 off = vec2(0.0);
-          for (int i = 0; i < 10; i++) {
+          for (int i = 0; i < 30; i++) {
             vec4 c = uCircles[i];
-            if (c.z > 0.0) {
-              vec2 d = p - c.xy;
-              float w = max(0.0, 1.0 - dot(d, d) / (c.z * c.z));
-              w *= w;
-              off += uMoves[i].xy * w + d * uMoves[i].z * w;
-            }
+            if (c.z <= 0.0) break;
+            vec2 d = p - c.xy;
+            float w = max(0.0, 1.0 - dot(d, d) / (c.z * c.z));
+            w *= w;
+            off += uMoves[i].xy * w + d * uMoves[i].z * w;
           }
           at = (p - off) / uSize;
         }
         vec3 rgb = vec3(0.0);
         if (uStay < 1.0) {
-          vec2 from = uCalmed == 1 ? at : steady((at - 0.5) * uPart + 0.5);
-          if (uSpread.x == 0.0) rgb = camera(from);
-          else {
-            vec2 other = vec2(uSpread.x, -uSpread.y);
-            rgb = 0.25 * (camera(from + uSpread) + camera(from - uSpread) + camera(from + other) + camera(from - other));
+          rgb = take(at);
+          if (split != vec2(0.0)) {
+            rgb.r = take(at + split).r;
+            rgb.b = take(at - split).b;
           }
         }
         float near = 1.0;
@@ -1566,13 +1711,16 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
           rgb = mix(texture(uFar, at).rgb, rgb, near);
         }
         if (uStay > 0.0) rgb = mix(rgb, mix(texture(uStill, at).rgb, texture(uStillSoft, at).rgb, uStayBlur), uStay);
+        if (bare) { result = vec4(mix(behind, rgb, inside), 1.0); return; }
+        if (uMakeupOn == 1) rgb = makeupPaint(rgb, texture(uMakeup, at).xy, uLip, uLipSet, uBlush, uBlushAmount);
         if (uLutAmount > 0.0) {
           vec3 c = clamp((rgb - uLutFrom) * uLutScale, 0.0, 1.0);
           rgb = mix(rgb, texture(uLut, (c * (uLutSize - 1.0) + 0.5) / uLutSize).rgb, uLutAmount);
         }
         rgb = clamp(uColour * rgb + uAdd, 0.0, 1.0);
         if (uSmooths == 1) rgb = clamp(rgb + (texture(uSoft, whole).rgb - texture(uBefore, whole).rgb) * near, 0.0, 1.0);
-        result = vec4(mix(behind, rgb, inside), 1.0);
+        if (uFxOn == 1 && uFxC.z > 0.0) rgb = fxGlow(rgb, clamp(uColour * texture(uGlow, whole).rgb + uAdd, 0.0, 1.0));
+        result = finish(mix(behind, rgb, inside), q);
       }
     """
 

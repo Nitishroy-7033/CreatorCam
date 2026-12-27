@@ -36,7 +36,7 @@ class ShapeVideo(private val amounts: ShapeAmounts, private val rotation: Int) :
     private var width = 1
     private var height = 1
     private var frame = 0
-    private var face: Array<PointF>? = null
+    private var faces: List<Array<PointF>>? = null
     private var missed = 0
     private var circles = FloatArray(FaceShape.SLOTS * 4)
     private var moves = FloatArray(FaceShape.SLOTS * 4)
@@ -94,7 +94,7 @@ class ShapeVideo(private val amounts: ShapeAmounts, private val rotation: Int) :
       if (found == null) {
         // Keep the last face for a moment, so a missed frame does not make the face jump.
         if (++missed > 3) {
-          face = null
+          faces = null
           circles = FloatArray(FaceShape.SLOTS * 4)
           moves = FloatArray(FaceShape.SLOTS * 4)
         }
@@ -103,17 +103,17 @@ class ShapeVideo(private val amounts: ShapeAmounts, private val rotation: Int) :
       missed = 0
       val back = Matrix().also { turn.invert(it) }
       val xy = FloatArray(2)
-      found.forEach {
-        xy[0] = it.x; xy[1] = it.y
-        back.mapPoints(xy)
-        it.set(xy[0], xy[1])
+      found.forEach { face ->
+        face.forEach {
+          xy[0] = it.x; xy[1] = it.y
+          back.mapPoints(xy)
+          it.set(xy[0], xy[1])
+        }
       }
-      val old = face
-      face = if (old == null) found else Array(found.size) { i ->
-        PointF(old[i].x + (found[i].x - old[i].x) * 0.6f, old[i].y + (found[i].y - old[i].y) * 0.6f)
-      }
+      val now = FaceShape.follow(faces, found)
+      faces = now
       // Distances are the same either way up; the shifts are in these y-up pixels, which the shader uses too.
-      FaceShape.warps(face!!, amounts).let { circles = it.first; moves = it.second }
+      FaceShape.warps(now, amounts).let { circles = it.first; moves = it.second }
     }
 
     override fun release() {
@@ -136,21 +136,20 @@ class ShapeVideo(private val amounts: ShapeAmounts, private val rotation: Int) :
       precision highp float;
       uniform sampler2D uTexSampler;
       uniform vec2 uSize;
-      uniform vec4 uCircles[10];
-      uniform vec4 uMoves[10];
+      uniform vec4 uCircles[30];
+      uniform vec4 uMoves[30];
       varying vec2 vTexCoords;
 
       void main() {
         vec2 p = vTexCoords * uSize;
         vec2 off = vec2(0.0);
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 30; i++) {
           vec4 c = uCircles[i];
-          if (c.z > 0.0) {
-            vec2 d = p - c.xy;
-            float w = max(0.0, 1.0 - dot(d, d) / (c.z * c.z));
-            w *= w;
-            off += uMoves[i].xy * w + d * uMoves[i].z * w;
-          }
+          if (c.z <= 0.0) break;
+          vec2 d = p - c.xy;
+          float w = max(0.0, 1.0 - dot(d, d) / (c.z * c.z));
+          w *= w;
+          off += uMoves[i].xy * w + d * uMoves[i].z * w;
         }
         gl_FragColor = texture2D(uTexSampler, (p - off) / uSize);
       }

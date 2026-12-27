@@ -37,12 +37,17 @@ class ShapeAmounts(private val values: FloatArray) {
 /**
  * Face shape changes (slim face, V face, chin, bigger eyes, smaller nose) as small local warps.
  *
- * ML Kit Face Mesh finds 468 points on the largest face. Each change becomes a "warp": a circle that moves
+ * ML Kit Face Mesh finds 468 points on each face, and the FACES largest ones are changed. Each change becomes a
+ * "warp": a circle that moves
  * the picture inside it a little (shift) or grows/shrinks it around its middle (scale), fading out to its edge.
  * The live preview, saved photos and saved videos all use the same warps, so they look the same.
  */
 object FaceShape {
-  const val SLOTS = 10
+  /** How many faces are changed at once. More would cost too much time per picture. */
+  const val FACES = 3
+  private const val PER_FACE = 10
+  /** The shaders hold this many warps. They are filled from the start, so the first empty one ends the list. */
+  const val SLOTS = FACES * PER_FACE
 
   // Strength at 100 on the slider, as a share of the face width (moves) or a scale (eyes, nose tip).
   // Tune here: one place changes the preview, photos and videos together.
@@ -62,32 +67,53 @@ object FaceShape {
     FaceMeshDetection.getClient(FaceMeshDetectorOptions.Builder().setUseCase(FaceMeshDetectorOptions.FACE_MESH).build())
   }
 
-  /** Finds the largest face; calls back on the main thread with its points, or null. */
-  fun detectAsync(bitmap: Bitmap, done: (Array<PointF>?) -> Unit) {
+  /** Finds the largest faces; calls back on the main thread with the points of each, or null when there is none. */
+  fun detectAsync(bitmap: Bitmap, done: (List<Array<PointF>>?) -> Unit) {
     detector.process(InputImage.fromBitmap(bitmap, 0))
       .addOnSuccessListener { done(largest(it)) }
       .addOnFailureListener { done(null) }
   }
 
   /** Same as detectAsync but waits. Never call it on the main thread. */
-  fun detect(bitmap: Bitmap): Array<PointF>? =
+  fun detect(bitmap: Bitmap): List<Array<PointF>>? =
     try { largest(Tasks.await(detector.process(InputImage.fromBitmap(bitmap, 0)))) } catch (e: Exception) { null }
 
-  private fun largest(meshes: List<FaceMesh>): Array<PointF>? {
-    val face = meshes.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: return null
-    val points = Array(468) { PointF() }
-    for (p in face.allPoints) if (p.index in points.indices) points[p.index].set(p.position.x, p.position.y)
-    return points
+  /** The FACES largest faces, largest first. */
+  private fun largest(meshes: List<FaceMesh>): List<Array<PointF>>? =
+    meshes.sortedByDescending { it.boundingBox.width() * it.boundingBox.height() }.take(FACES).map { face ->
+      val points = Array(468) { PointF() }
+      for (p in face.allPoints) if (p.index in points.indices) points[p.index].set(p.position.x, p.position.y)
+      points
+    }.ifEmpty { null }
+
+  private fun width(p: Array<PointF>) = hypot(p[454].x - p[234].x, p[454].y - p[234].y)
+
+  /**
+   * The newly found faces, each moved most of the way from where it was before: steady, but it still follows the
+   * face. A face counts as the same one when its nose is within half a face width of an old one.
+   */
+  fun follow(old: List<Array<PointF>>?, found: List<Array<PointF>>): List<Array<PointF>> = found.map { now ->
+    val reach = width(now) * 0.5f
+    val before = old?.minByOrNull { hypot(it[4].x - now[4].x, it[4].y - now[4].y) }
+      ?.takeIf { hypot(it[4].x - now[4].x, it[4].y - now[4].y) < reach }
+    if (before == null) now else Array(now.size) { i -> PointF(before[i].x + (now[i].x - before[i].x) * 0.6f, before[i].y + (now[i].y - before[i].y) * 0.6f) }
   }
 
   /**
-   * The warps for one face: two arrays of SLOTS float4, (centreX, centreY, radius, 0) and (shiftX, shiftY, scale, 0).
-   * A slot with radius 0 does nothing. Positive scale makes the middle bigger, negative smaller.
+   * The warps for all faces: two arrays of SLOTS float4, (centreX, centreY, radius, 0) and (shiftX, shiftY, scale, 0).
+   * The first slot with radius 0 ends the list. Positive scale makes the middle bigger, negative smaller.
    */
-  fun warps(p: Array<PointF>, a: ShapeAmounts): Pair<FloatArray, FloatArray> {
+  fun warps(faces: List<Array<PointF>>, a: ShapeAmounts): Pair<FloatArray, FloatArray> {
     val circles = FloatArray(SLOTS * 4)
     val moves = FloatArray(SLOTS * 4)
     var n = 0
+    for (p in faces.take(FACES)) n = warps(p, a, circles, moves, n)
+    return circles to moves
+  }
+
+  /** Adds the warps of one face from slot `first` on, and gives the next free slot. */
+  private fun warps(p: Array<PointF>, a: ShapeAmounts, circles: FloatArray, moves: FloatArray, first: Int): Int {
+    var n = first
     fun add(c: PointF, radius: Float, dx: Float, dy: Float, scale: Float) {
       if (n >= SLOTS || radius <= 0f) return
       circles[n * 4] = c.x; circles[n * 4 + 1] = c.y; circles[n * 4 + 2] = radius
@@ -99,8 +125,8 @@ object FaceShape {
       if (d > 0f) add(c, radius, (to.x - from.x) / d * length, (to.y - from.y) / d * length, 0f)
     }
 
-    val faceWidth = hypot(p[454].x - p[234].x, p[454].y - p[234].y)
-    if (faceWidth < 8f) return circles to moves
+    val faceWidth = width(p)
+    if (faceWidth < 8f) return n
     val middle = p[4] // just above the nose tip
     val chin = p[152]
 
@@ -124,7 +150,7 @@ object FaceShape {
       for (i in intArrayOf(129, 358)) toward(p[i], middle, faceWidth * NOSE_MOVE * a.nose, p[i], faceWidth * NOSE_RADIUS)
       add(middle, faceWidth * NOSE_RADIUS * 1.4f, 0f, 0f, NOSE_TIP_SCALE * a.nose)
     }
-    return circles to moves
+    return n
   }
 
   /** How far to look back for a point, from all warps: the picture at p shows what was at p - offset. */
@@ -133,7 +159,7 @@ object FaceShape {
     var oy = 0f
     for (i in 0 until SLOTS) {
       val r = circles[i * 4 + 2]
-      if (r <= 0f) continue
+      if (r <= 0f) break
       val dx = x - circles[i * 4]
       val dy = y - circles[i * 4 + 1]
       var w = 1f - (dx * dx + dy * dy) / (r * r)
@@ -148,19 +174,18 @@ object FaceShape {
 
   private const val SHADER = """
     uniform shader content;
-    uniform float4 circles[10];
-    uniform float4 moves[10];
+    uniform float4 circles[30];
+    uniform float4 moves[30];
 
     half4 main(float2 p) {
       float2 off = float2(0.0);
-      for (int i = 0; i < 10; i++) {
+      for (int i = 0; i < 30; i++) {
         float4 c = circles[i];
-        if (c.z > 0.0) {
-          float2 d = p - c.xy;
-          float w = max(0.0, 1.0 - dot(d, d) / (c.z * c.z));
-          w *= w;
-          off += moves[i].xy * w + d * moves[i].z * w;
-        }
+        if (c.z <= 0.0) break;
+        float2 d = p - c.xy;
+        float w = max(0.0, 1.0 - dot(d, d) / (c.z * c.z));
+        w *= w;
+        off += moves[i].xy * w + d * moves[i].z * w;
       }
       return content.eval(p - off);
     }
@@ -187,16 +212,16 @@ object FaceShape {
       picture.recycle()
       return uri
     }
-    found.forEach { it.set(it.x / scale, it.y / scale) }
+    found.forEach { face -> face.forEach { it.set(it.x / scale, it.y / scale) } }
     val (circles, moves) = warps(found, amounts)
 
-    // Only the face and a margin around it can change, so only that part is worked on.
-    val faceWidth = hypot(found[454].x - found[234].x, found[454].y - found[234].y)
-    val margin = faceWidth * 0.45f
-    val left = max(0f, found.minOf { it.x } - margin).toInt()
-    val top = max(0f, found.minOf { it.y } - margin).toInt()
-    val right = min(picture.width.toFloat(), found.maxOf { it.x } + margin).toInt()
-    val bottom = min(picture.height.toFloat(), found.maxOf { it.y } + margin).toInt()
+    // Only the faces and a margin around them can change, so only that part is worked on.
+    val all = found.flatMap { it.asList() }
+    val margin = found.maxOf { width(it) } * 0.45f
+    val left = max(0f, all.minOf { it.x } - margin).toInt()
+    val top = max(0f, all.minOf { it.y } - margin).toInt()
+    val right = min(picture.width.toFloat(), all.maxOf { it.x } + margin).toInt()
+    val bottom = min(picture.height.toFloat(), all.maxOf { it.y } + margin).toInt()
     val w = right - left
     val h = bottom - top
     if (w <= 1 || h <= 1) {
