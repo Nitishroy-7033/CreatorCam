@@ -2,6 +2,9 @@
 
 The app shows the lines of a new version in its update window. Keep them short, for users.
 
+## 1.1.3
+- A small update that checks the new background updates
+
 ## 1.1.2
 - Updates download in the background, on Wi-Fi
 - They install by themselves when you are not using the app
