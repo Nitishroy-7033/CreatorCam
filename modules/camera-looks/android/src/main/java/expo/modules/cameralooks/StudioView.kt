@@ -1012,20 +1012,33 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     if (camera == null || !busy.compareAndSet(false, true)) {
       return promise.reject(LookFailedException("The camera is not ready yet"))
     }
+    val since = System.nanoTime()
+    var waiting = true
+    // The camera has what it needs: the next photo can be taken while this one is still being finished.
+    val free = {
+      main.execute {
+        if (waiting) {
+          waiting = false
+          busy.set(false)
+          android.util.Log.i("StudioView", "ready for the next photo after ${(System.nanoTime() - since) / 1_000_000} ms")
+          onStudio(mapOf("kind" to "free"))
+        }
+      }
+    }
     val done = { result: Result<List<String>> ->
-      busy.set(false)
+      free()
       result.fold({ promise.resolve(it) }, { promise.reject(it as? LookFailedException ?: LookFailedException(it.message ?: "The photo failed", it)) })
     }
     // The flash wins in the dark: that is what it is for.
     val wantsHdr = hdr && mode == "Photo" && (flash == ImageCapture.FLASH_MODE_OFF || !isDark(amount()))
-    if (mode == "Night") takeNight(done) else if (wantsHdr) takeHdr(done) else takeOne(done)
+    if (mode == "Night") takeNight(done) else if (wantsHdr) takeHdr(free, done) else takeOne(free, done)
   }
 
   private fun click() {
     if (clickSound) sound.play(MediaActionSound.SHUTTER_CLICK)
   }
 
-  private fun takeOne(done: (Result<List<String>>) -> Unit) {
+  private fun takeOne(free: () -> Unit, done: (Result<List<String>>) -> Unit) {
     val photo = photo ?: return done(Result.failure(LookFailedException("The camera is not ready yet")))
     val wanted = photoSize?.let { runCatching { Size.parseSize(it) }.getOrNull() }
     val hd = wanted?.let { w -> HdPhoto.find(context, front)?.takeIf { it.second == w } }
@@ -1036,6 +1049,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
       android.util.Log.i("StudioView", "normal size instead of 50MP: light ${amount()}, zoom $zoom, torch $torch, locked ${Tuning.isLocked(camera)}")
     }
     click()
+    val cut = cut()
     // Joining several pictures takes about a second.
     val slow = isDark(amount()) && camera != null && Tuning.joins(camera)
     if (slow) onStudio(mapOf("kind" to "hint", "message" to "Hold still"))
@@ -1050,8 +1064,9 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
       override fun onImageSaved(result: ImageCapture.OutputFileResults) {
         if (--left > 0) return
         rest()
+        free()
         android.util.Log.i("StudioView", "photo saved in ${(System.nanoTime() - since) / 1_000_000} ms")
-        work.execute { done(runCatching { listOfNotNull(cropped(file), negative?.let { Uri.fromFile(it).toString() }) }) }
+        work.execute { done(runCatching { listOfNotNull(cropped(file, cut), negative?.let { Uri.fromFile(it).toString() }) }) }
       }
 
       override fun onError(e: ImageCaptureException) {
@@ -1075,23 +1090,29 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     click()
     val since = System.nanoTime()
     val turn = held
+    val cut = cut()
     val look = HdPhoto.Look.of(lastFrame)
     carried = zoom to camera.cameraInfo.exposureState.exposureCompensationIndex
     release()
     HdPhoto.take(context, id, size, quality, turn, look, Pictures.newFile(context, "jpg")) { result ->
       android.util.Log.i("StudioView", "50MP photo ${if (result.isSuccess) "saved" else "failed"} in ${(System.nanoTime() - since) / 1_000_000} ms")
       main.execute { restart() }
-      work.execute { done(result.mapCatching { listOf(cropped(it, zoom)) }) }
+      work.execute { done(result.mapCatching { listOf(cropped(it, cut, zoom)) }) }
     }
   }
 
+  /**
+   * The shape to cut a photo to, 0 for none: Documents is cropped later, it works on the whole photo. Read it at the
+   * tap: while the photo is being finished, the person may already choose another shape.
+   */
+  private fun cut() = if (mode == "Documents") 0f else shape
+
   /** `zoom` is for photos the camera itself took without zoom. */
-  private fun cropped(file: File, zoom: Float = 1f): String {
+  private fun cropped(file: File, cut: Float, zoom: Float = 1f): String {
     val uri = Uri.fromFile(file).toString()
-    // Documents and Portrait are cropped later: they work on the whole photo.
-    val whole = shape <= 0f || abs(shape - 0.75f) < 0.01f || mode == "Documents"
+    val whole = cut <= 0f || abs(cut - 0.75f) < 0.01f
     if (whole && zoom <= 1.001f) return uri
-    val picture = Pictures.crop(Pictures.load(uri), if (whole) 0f else shape, zoom)
+    val picture = Pictures.crop(Pictures.load(uri), if (whole) 0f else cut, zoom)
     return Pictures.save(context, picture, quality, uri).also {
       picture.recycle()
       file.delete()
@@ -1104,15 +1125,16 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
   private fun isDark(amount: Double) = amount > 10e6 * 400
 
   /** The normal photo comes first, at the moment of the tap. If anything goes wrong after it, that photo is kept. */
-  private fun takeHdr(done: (Result<List<String>>) -> Unit) {
+  private fun takeHdr(free: () -> Unit, done: (Result<List<String>>) -> Unit) {
     val photo = photo ?: return done(Result.failure(LookFailedException("The camera is not ready yet")))
     val camera = camera ?: return done(Result.failure(LookFailedException("The camera is not ready yet")))
     val state = camera.cameraInfo.exposureState
     val normal = state.exposureCompensationIndex
     val range = state.exposureCompensationRange
-    val turns = HdrStack.plan(normal, range.lower, range.upper, state.exposureCompensationStep.toFloat(), isDark(amount()))
-    if (turns.isEmpty()) return takeOne(done)
+    var turns = HdrStack.plan(normal, range.lower, range.upper, state.exposureCompensationStep.toFloat(), isDark(amount()))
+    if (turns.isEmpty()) return takeOne(free, done)
     click()
+    val cut = cut()
     onStudio(mapOf("kind" to "hint", "message" to "Hold still"))
     val since = System.nanoTime()
     val shots = ArrayList<File>()
@@ -1122,18 +1144,23 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     fun finish() {
       photo.flashMode = flash
       joinPhotos()
-      camera.cameraControl.setExposureCompensationIndex(normal)
       clearControls()
-      onStudio(mapOf("kind" to "hint", "message" to "Making the photo…"))
+      onStudio(mapOf("kind" to "hint", "message" to ""))
+      if (shots.size == 1) {
+        free()
+      } else {
+        // The next photo has to wait until the camera is back at the normal brightness.
+        camera.cameraControl.setExposureCompensationIndex(normal).addListener(free, main)
+        postDelayed(free, 1500)
+      }
       android.util.Log.i("StudioView", "${shots.size} HDR photos in ${(System.nanoTime() - since) / 1_000_000} ms")
       work.execute {
-        val made = runCatching { listOf(mixed(shots)) }.recoverCatching { e ->
+        val made = runCatching { listOf(if (turns.isEmpty()) cropped(shots[0], cut) else mixed(shots, cut)) }.recoverCatching { e ->
           android.util.Log.w("StudioView", "HDR failed, the normal photo is kept", e)
           main.execute { onStudio(mapOf("kind" to "notice", "message" to "HDR did not work this time. The normal photo was saved.")) }
-          listOf(cropped(shots[0]))
+          listOf(cropped(shots[0], cut))
         }
         shots.drop(1).forEach { it.delete() }
-        main.execute { onStudio(mapOf("kind" to "hint", "message" to "")) }
         done(made)
       }
     }
@@ -1174,14 +1201,23 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
       camera.cameraControl.setExposureCompensationIndex(turn).addListener(go, main)
       postDelayed(go, 1500)
     }
-    shoot { next() }
+    shoot {
+      // Most scenes have nothing too bright or too dark. More photos would only make the person wait.
+      work.execute {
+        val help = runCatching { HdrStack.help(shots[0].path) }.getOrDefault(true to true)
+        main.execute {
+          turns = turns.filter { if (it < normal) help.first else help.second }
+          next()
+        }
+      }
+    }
   }
 
-  private fun mixed(shots: List<File>): String {
+  private fun mixed(shots: List<File>, cut: Float): String {
     if (shots.size < 2) throw LookFailedException("The camera gave only one photo")
     val picture = HdrStack.merge(shots.map { it.path })
     try {
-      val part = picture.submat(Pictures.centre(picture.cols(), picture.rows(), shape))
+      val part = picture.submat(Pictures.centre(picture.cols(), picture.rows(), cut))
       return Pictures.save(context, part, quality, Uri.fromFile(shots[0]).toString()).also { shots[0].delete() }
     } finally {
       picture.release()

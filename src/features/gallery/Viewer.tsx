@@ -66,7 +66,7 @@ export function Viewer({ items, start, favourites, onClose, onShown, onFavourite
         }}
         renderItem={({ item: it, index: i }) =>
           it.type === 'photo' ? (
-            <ZoomPhoto uri={it.uri} width={width} height={height} onZoom={setZoomed} onTap={() => setBars((b) => !b)} onClose={onClose} />
+            <ZoomPhoto uri={it.uri} shape={it.width / it.height} width={width} height={height} onZoom={setZoomed} onTap={() => setBars((b) => !b)} onClose={onClose} />
           ) : (
             <VideoPage item={it} active={i === index} width={width} height={height} bars={bars} onTap={() => setBars((b) => !b)} bottom={insets.bottom + 96} />
           )

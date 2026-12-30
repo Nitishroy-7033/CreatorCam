@@ -49,6 +49,10 @@ type NativeModule = {
   editOpen(id: string, share: boolean): Promise<void>;
   galleryList(): Promise<GalleryItem[]>;
   galleryThumb(uri: string, changed: number): Promise<string>;
+  galleryPart(uri: string, part: number[], most: number): Promise<string>;
+  gallerySwap(uri: string, old: string, next: string): Promise<boolean>;
+  copyPlace(from: string, to: string): Promise<void>;
+  improvePhoto(uri: string, quality: number): Promise<string>;
   galleryDelete(uris: string[]): Promise<number>;
   galleryDetails(uri: string): Promise<Record<string, string>>;
   galleryShare(uris: string[], video: boolean): Promise<void>;
@@ -198,6 +202,8 @@ export type StudioEvent =
   /** The first picture of a clip, in milliseconds of the clock that OneClick compares. */
   | { kind: 'begun'; at: number }
   | { kind: 'code'; text: string }
+  /** The camera is ready for the next photo; the last one is still being finished. */
+  | { kind: 'free' }
   /** 64 counts of how many points have each brightness, dark to bright. Sent while the histogram is on. */
   | { kind: 'histogram'; bins: number[] }
   /** It ended by itself, for example because the panorama is as wide as it can be. Call stop(). */
@@ -539,6 +545,14 @@ export const galleryList = bind('galleryList');
 /** A small picture of an item, as a file address. */
 export const galleryThumb: (uri: string, changed: number) => Promise<string> = bind('galleryThumb');
 /** Deletes for good; gives how many could not be deleted. */
+/** One part of a photo in full detail, as a file of its own. `part` is left, top, width and height as shares of the upright photo. */
+/** Saves a copy of a photo with less grain and clearer detail, in the same colours, and returns its address. */
+export const improvePhoto: (uri: string, quality: number) => Promise<string> = bind('improvePhoto');
+/** Gives the photo file `to` the place that the photo file `from` has, if any. */
+export const copyPlace: (from: string, to: string) => Promise<void> = bind('copyPlace');
+/** Puts the file `next` in the place of a gallery photo that was saved from the file `old`. False when it was edited or deleted since. */
+export const gallerySwap: (uri: string, old: string, next: string) => Promise<boolean> = bind('gallerySwap');
+export const galleryPart: (uri: string, part: number[], most: number) => Promise<string> = bind('galleryPart');
 export const galleryDelete: (uris: string[]) => Promise<number> = bind('galleryDelete');
 export const galleryDetails: (uri: string) => Promise<Record<string, string>> = bind('galleryDetails');
 export const galleryShare: (uris: string[], video: boolean) => Promise<void> = bind('galleryShare');

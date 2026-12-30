@@ -51,6 +51,7 @@ import {
   applyToPhoto,
   applyToVideo,
   copyText,
+  copyPlace,
   cropPhoto,
   cancelJoin,
   developDocument,
@@ -72,6 +73,8 @@ import {
   stampVideo,
   tagPlace,
   toHeic,
+  gallerySwap,
+  improvePhoto,
   muteMic,
   setVibration,
 } from '../../../modules/camera-looks/index';
@@ -824,6 +827,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const placeMissing = useRef(false);
   usePlace(settings.saveLocation);
 
+  /** Gives the address in the gallery and the file it was made from, or nothing when it did not go there. */
   async function save(uri: string, type: 'photo' | 'video', always = false) {
     let done = uri;
     if (type === 'photo' && stamp) {
@@ -851,11 +855,12 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         showToast('warning', 'Saved as JPEG', 'This photo could not be made into a HEIC file.');
       }
     }
-    await Asset.create(file);
+    const asset = await Asset.create(file);
+    return { id: asset.id, file, jpeg: done };
   }
 
   /** Never lose a shot: if the filter fails, keep the original and say so. */
-  async function withFallback(filtered: Promise<string>, original: string) {
+  async function keepOriginalOnError(filtered: Promise<string>, original: string) {
     try {
       return await filtered;
     } catch {
@@ -879,7 +884,8 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   }
 
   /** Adds the filter and skin smoothing to a photo. If one fails, the photo is kept without it. */
-  async function finishPhoto(uri: string) {
+  async function finishPhoto(uri: string, strict = false) {
+    const withFallback = strict ? (made: Promise<string>) => made : keepOriginalOnError;
     let done = uri;
     // Makeup first, on the picture as it comes, as in the preview.
     if (paint) done = await withFallback(makeupPhoto(done, paint, quality), done);
@@ -905,11 +911,37 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     }
   }
 
+  // Photos that still get their filter and go to the gallery, one after the other.
+  const finishing = useRef<Promise<void>>(Promise.resolve());
+  const unfinished = useRef(0);
+  const photoNumber = useRef(0);
+
+  const improving = useRef<Promise<void>>(Promise.resolve());
+
+  /**
+   * Makes the better version of a photo and puts it in the place of the quick one in the gallery. It starts again from
+   * the photo of the camera, so a filter or a watermark goes on top as before. If anything fails, the quick one stays.
+   */
+  async function improve(uri: string, saved: { id: string; file: string; jpeg: string }) {
+    // Taking photos and videos comes first: this uses much of the phone.
+    while (recordingRef.current || takingRef.current || startingRef.current || unfinished.current > 0) await new Promise((next) => setTimeout(next, 400));
+    let better = await finishPhoto(await improvePhoto(uri, quality), true);
+    if (stamp) better = await stampPhoto(better, stamp, quality);
+    await copyPlace(saved.jpeg, better); // where it was taken, not where the phone is by now
+    if (/\.hei[cf]$/i.test(saved.file)) better = await toHeic(better, HEIC_QUALITY[settings.photoQuality] ?? 100);
+    await gallerySwap(saved.id, saved.file, better);
+  }
+
   /** Photos from StudioView. Portrait and Documents get their finish here, then the filter. */
   async function takeStudioPhoto() {
     if (takingRef.current) return;
     takingRef.current = true; // two quick taps can come before the next render
     setTaking(true);
+    const own = ++photoNumber.current;
+    // Very many quick photos: the camera waits here, so they do not pile up.
+    if (unfinished.current >= 5) await finishing.current;
+    unfinished.current++;
+    let handedOver = false;
     try {
       const [photo, negative] = await whenReady((view) => view.take());
       let uri = photo;
@@ -921,13 +953,29 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         setHint(done.found ? '' : mode === 'Portrait' ? 'No person found, so nothing was blurred' : 'No page found, so the whole photo was saved');
       }
       lastUnfiltered = uri;
-      await save(await finishPhoto(uri), 'photo');
-      if (negative && canSave && settings.saveToGallery) await Asset.create(negative);
+      handedOver = true;
+      finishing.current = finishing.current.then(async () => {
+        try {
+          const saved = await save(await finishPhoto(uri), 'photo');
+          if (saved && settings.improvePhotos && mode !== 'Night' && mode !== 'Documents') {
+            improving.current = improving.current.then(() => improve(uri, saved)).catch((e) => console.warn('Photo not improved', messageOf(e)));
+          }
+          if (negative && canSave && settings.saveToGallery) await Asset.create(negative);
+        } catch (e) {
+          showToast('error', 'Photo not saved', messageOf(e));
+        } finally {
+          unfinished.current--;
+        }
+      });
     } catch (e) {
       showToast('error', 'Photo not taken', messageOf(e));
     } finally {
-      takingRef.current = false;
-      setTaking(false);
+      if (!handedOver) unfinished.current--;
+      // After 'free' a newer photo may be on its way; that one ends its own wait.
+      if (photoNumber.current === own) {
+        takingRef.current = false;
+        setTaking(false);
+      }
     }
   }
 
@@ -1065,6 +1113,12 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       studio.current?.placeBox(x, y, w).catch(() => {}); // an app built before this mode existed has no placeBox
       setStudioReadyKey((k) => k + 1);
     }
+    else if (event.kind === 'free') {
+      // The next photo can be taken; this one is finished in the background. These two still need the person to wait.
+      if (mode === 'Portrait' || mode === 'Documents') return;
+      takingRef.current = false;
+      setTaking(false);
+    }
     else if (event.kind === 'histogram') pushHistogram(event.bins);
     else if (event.kind === 'hint') setHint(event.message);
     else if (event.kind === 'notice') showToast('warning', event.message);
@@ -1158,7 +1212,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     try {
       // The imported look comes before the matrix, so with one of those both are added after slowing down.
       uri = await slowDown(original, speeds['Slow Motion'], lut ? null : look, setSlowing);
-      if (lut || smooth > 0 || shape || fx) uri = await withFallback(applyToVideo(uri, lut ? look : null, smooth, shape, lut, lutAmount, fx), uri);
+      if (lut || smooth > 0 || shape || fx) uri = await keepOriginalOnError(applyToVideo(uri, lut ? look : null, smooth, shape, lut, lutAmount, fx), uri);
     } catch (e) {
       showToast('warning', 'Saved at normal speed', `Slow motion could not be made. ${messageOf(e)}`);
     } finally {
@@ -1186,7 +1240,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     }
     setSavingVideos((n) => n + 1);
     try {
-      const looked = hasLook ? await withFallback(applyToVideo(uri, look, smooth, shape, lut, lutAmount, fx), uri) : uri;
+      const looked = hasLook ? await keepOriginalOnError(applyToVideo(uri, look, smooth, shape, lut, lutAmount, fx), uri) : uri;
       const done = await stampLater(looked);
       await save(done, 'video');
       return done;

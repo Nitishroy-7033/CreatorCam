@@ -420,6 +420,18 @@ class CameraLooksModule : Module() {
     // The gallery page: the photos and videos of this app, and its photo editor.
     AsyncFunction("galleryList") Coroutine { -> withContext(Dispatchers.IO) { Gallery.list(context) } }
     AsyncFunction("galleryThumb") Coroutine { uri: String, changed: Double -> withContext(Dispatchers.IO) { Gallery.thumb(context, uri, changed.toLong()) } }
+    AsyncFunction("galleryPart") Coroutine { uri: String, part: List<Double>, most: Int -> withContext(Dispatchers.IO) { Gallery.part(context, uri, part, most) } }
+    AsyncFunction("gallerySwap") Coroutine { uri: String, old: String, next: String -> withContext(Dispatchers.IO) { Gallery.swap(context, uri, old, next) } }
+    AsyncFunction("copyPlace") Coroutine { from: String, to: String -> withContext(Dispatchers.IO) { Gallery.copyPlace(from, to) } }
+    AsyncFunction("improvePhoto") Coroutine { uri: String, quality: Int ->
+      withContext(Dispatchers.IO) {
+        try {
+          Improve.photo(context, uri, quality)
+        } catch (e: OutOfMemoryError) {
+          throw LookFailedException("The photo is too big to improve on this phone", e)
+        }
+      }
+    }
     AsyncFunction("galleryDelete") Coroutine { uris: List<String> -> withContext(Dispatchers.IO) { Gallery.delete(context, uris) } }
     AsyncFunction("galleryDetails") Coroutine { uri: String -> withContext(Dispatchers.IO) { Gallery.details(context, uri) } }
     AsyncFunction("galleryShare") { uris: List<String>, video: Boolean ->

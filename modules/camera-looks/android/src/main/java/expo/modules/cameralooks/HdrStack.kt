@@ -3,7 +3,7 @@ package expo.modules.cameralooks
 import android.graphics.BitmapFactory
 import android.util.Log
 import kotlin.math.abs
-import kotlin.math.exp
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import org.opencv.core.Core
 import org.opencv.core.CvType
@@ -16,8 +16,10 @@ import org.opencv.imgproc.Imgproc
 import org.opencv.video.Video
 
 /**
- * HDR photo: a normal, a darker and a brighter photo of the same scene become one. Every part is taken mostly from the
- * photo that shows it best: the window from the dark one, the shadow under the table from the bright one.
+ * HDR photo: a normal, a darker and a brighter photo of the same scene become one. The normal photo decides how it
+ * looks, so it keeps the light and colours the screen showed. Only where it is nearly white or nearly black do the
+ * others fill in: the window from the dark one, the shadow under the table from the bright one. Both are first brought
+ * to the light of the normal photo.
  *
  * The mixing is done on several levels of detail (Mertens' exposure fusion), so no borders show between the photos.
  * The finest level needs only the brightness, which keeps the memory for 12MP photos at about 250 MB.
@@ -25,6 +27,8 @@ import org.opencv.video.Video
 object HdrStack {
   private const val TAG = "HdrStack"
   private const val STOPS = 2f
+  /** From this brightness on, a photo starts to lose detail in white. */
+  private const val SHOULDER = 210
   private const val LARGEST = 20_000_000L
 
   /** The exposure steps for the photos after the normal one: darker, then brighter. Empty when the camera cannot do it. */
@@ -36,6 +40,30 @@ object HdrStack {
     val darker = (now - far).coerceAtLeast(lowest)
     val brighter = (now + far).coerceAtMost(highest)
     return listOfNotNull(darker.takeIf(useful), brighter.takeIf { !dark && useful(it) })
+  }
+
+  /** Whether the normal photo has enough white parts for a darker photo, and enough black parts for a brighter one. */
+  fun help(file: String): Pair<Boolean, Boolean> {
+    val small = Imgcodecs.imread(file, Imgcodecs.IMREAD_REDUCED_COLOR_8)
+    if (small.empty()) return true to true
+    val pixels = ByteArray((small.total() * 3).toInt()).also { small.get(0, 0, it) }
+    small.release()
+    return help(pixels)
+  }
+
+  /** The same for the pixels themselves, blue, green and red in turn. The limits lie where [needed] starts to matter. */
+  fun help(pixels: ByteArray): Pair<Boolean, Boolean> {
+    var white = 0
+    var black = 0
+    for (i in 0 until pixels.size - 2 step 3) {
+      val b = pixels[i].toInt() and 255
+      val g = pixels[i + 1].toInt() and 255
+      val r = pixels[i + 2].toInt() and 255
+      if (maxOf(b, g, r) >= 235) white++
+      if (0.114f * b + 0.587f * g + 0.299f * r <= 35f) black++
+    }
+    val all = pixels.size / 3
+    return (white > all * 0.003f) to (black > all * 0.03f)
   }
 
   /** For every brightness in one photo, the brightness the same thing has in the other photo. Both counts have 256 entries. */
@@ -50,6 +78,28 @@ object HdrStack {
       seen += from[i]
       while (at < 255 && reached < middle) reached += to[++at] * scale
       at
+    }
+  }
+
+  /**
+   * Turns [match] of the darker photo into the table that brings it to the light of the normal one. What is white in the
+   * normal photo has no match there; it is spread over the last steps before white, so its detail shows.
+   */
+  fun likeNormal(match: IntArray): IntArray {
+    val white = match.indexOfFirst { it >= SHOULDER }
+    if (white < 0 || white >= 255) return match
+    return IntArray(256) { i ->
+      if (i < white) match[i] else (SHOULDER + (255 - SHOULDER) * ((i - white) / (255f - white)).pow(0.8f)).roundToInt()
+    }
+  }
+
+  /** The same for the brighter photo, but the deepest shadows stay a little brighter, so there is something to see. */
+  fun liftShadows(match: IntArray): IntArray {
+    var highest = 0
+    return IntArray(256) { i ->
+      val lift = 0.4f * (i - match[i]).coerceAtLeast(0) * (1 - match[i] / 90f).coerceAtLeast(0f)
+      highest = maxOf(highest, (match[i] + lift).roundToInt())
+      highest
     }
   }
 
@@ -88,7 +138,7 @@ object HdrStack {
     }
   }
 
-  /** What is kept of one photo: the brightness in full size, the colours in half size, and how good each part is. */
+  /** What is kept of one photo: the brightness in full size, the colours in half size, and how much each part counts. */
   private class Shot(picture: Mat) {
     val luma = Mat()
     val half = Mat()
@@ -99,16 +149,8 @@ object HdrStack {
       Imgproc.cvtColor(picture, luma, Imgproc.COLOR_BGR2GRAY)
       Imgproc.resize(picture, half, Size(picture.cols() / 2.0, picture.rows() / 2.0), 0.0, 0.0, Imgproc.INTER_AREA)
       Imgproc.resize(luma, quarter, Size(picture.cols() / 4.0, picture.rows() / 4.0), 0.0, 0.0, Imgproc.INTER_AREA)
-      // Middle brightness is good; nearly black and nearly white are bad.
-      val good = Mat(1, 256, CvType.CV_32F)
-      good.put(0, 0, FloatArray(256) { exp(-(it / 255f - 0.5f) * (it / 255f - 0.5f) / 0.08f) })
-      val each = Mat()
-      Core.LUT(half, good, each)
-      val colours = ArrayList<Mat>()
-      Core.split(each, colours)
-      Core.multiply(colours[0], colours[1], worth)
-      Core.multiply(worth, colours[2], worth)
-      (colours + each + good).forEach { it.release() }
+      worth.create(half.size(), CvType.CV_32F)
+      worth.setTo(Scalar(1.0)) // the normal photo counts everywhere; fit() says where the others do
     }
 
     fun release() = listOf(luma, half, quarter, worth).forEach { it.release() }
@@ -121,8 +163,10 @@ object HdrStack {
     val moved = Mat()
     Imgproc.warpAffine(picture, moved, move, picture.size(), Imgproc.INTER_LINEAR or Imgproc.WARP_INVERSE_MAP, Core.BORDER_REPLICATE, Scalar(0.0))
     move.release()
+    val darker = bringToLight(first, moved)
     val shot = Shot(moved)
     moved.release()
+    needed(first, darker, shot.worth)
 
     val (a, b) = sameLight(first.quarter, shot.quarter)
     val change = Mat()
@@ -144,6 +188,43 @@ object HdrStack {
     listOf(a, b, change, still).forEach { it.release() }
     return shot
   }
+
+  /** Gives the photo the light of the normal one, in place. True when it was the darker one. */
+  private fun bringToLight(first: Shot, picture: Mat): Boolean {
+    val quarter = Mat()
+    Imgproc.cvtColor(picture, quarter, Imgproc.COLOR_BGR2GRAY)
+    Imgproc.resize(quarter, quarter, first.quarter.size(), 0.0, 0.0, Imgproc.INTER_AREA)
+    val darker = Core.mean(quarter).`val`[0] < Core.mean(first.quarter).`val`[0]
+    val match = match(counts(quarter), counts(first.quarter))
+    val table = Mat(1, 256, CvType.CV_8U)
+    table.put(0, 0, (if (darker) likeNormal(match) else liftShadows(match)).let { t -> ByteArray(256) { t[it].toByte() } })
+    Core.LUT(picture, table, picture)
+    quarter.release()
+    table.release()
+    return darker
+  }
+
+  /** Where the normal photo needs help: nearly white parts from the darker photo, nearly black ones from the brighter. */
+  private fun needed(first: Shot, darker: Boolean, worth: Mat) {
+    val level = Mat()
+    if (darker) {
+      // One colour can be full while the others are not, as in a red lamp, so the brightest colour counts.
+      val colours = ArrayList<Mat>()
+      Core.split(first.half, colours)
+      Core.max(colours[0], colours[1], level)
+      Core.max(level, colours[2], level)
+      colours.forEach { it.release() }
+    } else {
+      Imgproc.cvtColor(first.half, level, Imgproc.COLOR_BGR2GRAY)
+    }
+    val table = Mat(1, 256, CvType.CV_32F)
+    table.put(0, 0, FloatArray(256) { if (darker) ease((it - 205) / 35f) else 1 - ease((it - 25) / 50f) })
+    Core.LUT(level, table, worth)
+    level.release()
+    table.release()
+  }
+
+  private fun ease(x: Float): Float = x.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
   /** How the phone moved between two photos, as a shift and a small turn, or null when that is not clear. */
   private fun move(first: Mat, picture: Mat): Mat? {
@@ -201,9 +282,10 @@ object HdrStack {
   }
 
   private fun fuse(shots: List<Shot>): Mat {
-    // Where no photo is good, or things moved, the normal photo counts.
+    // The normal photo counts wherever the others are not needed, or where things moved.
     val sum = Mat()
-    Core.add(shots[0].worth, Scalar(1e-4), shots[0].worth)
+    for (s in shots.drop(1)) Core.subtract(shots[0].worth, s.worth, shots[0].worth)
+    Core.max(shots[0].worth, Scalar(1e-4), shots[0].worth)
     shots[0].worth.copyTo(sum)
     for (s in shots.drop(1)) Core.add(sum, s.worth, sum)
     for (s in shots) Core.divide(s.worth, sum, s.worth)

@@ -286,7 +286,7 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
     },
     photoResolution: {
       title: 'Photo Resolution',
-      description: 'More megapixels keep more detail for cropping, but make bigger files. In the dark, with the torch or a focus lock, or zoomed past 2×, 50MP is saved at the normal size, which looks better or keeps your settings. Only sizes this phone supports are shown.',
+      description: 'More megapixels keep more detail for cropping, but make bigger files. In the dark, with HDR, the torch or a focus lock, or zoomed past 2×, 50MP is saved at the normal size, which looks better or keeps your settings. Only sizes this phone supports are shown.',
       choices: photoSizes.map((p) => ({
         value: p.label,
         label: p.label,

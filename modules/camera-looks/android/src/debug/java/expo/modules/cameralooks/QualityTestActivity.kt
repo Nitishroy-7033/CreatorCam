@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.ImageFormat
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.YuvImage
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -40,6 +42,9 @@ class QualityTestActivity : Activity() {
     val noise: Int? = null,
     val edge: Int? = null,
     val zsl: Boolean = false,
+    /** Holds light and white as the screen has them, so the photo cannot choose others. */
+    val hold: Boolean = false,
+    val template: Int = CameraDevice.TEMPLATE_STILL_CAPTURE,
   )
 
   private val photos = listOf(
@@ -50,6 +55,10 @@ class QualityTestActivity : Activity() {
     Try("mfb1ais", mapOf(MFB to 1, AIS to 1)),
     Try("hdr3", mapOf(HDR to 3)),
     Try("zsl", zsl = true),
+    Try("hold", hold = true),
+    Try("holdmfb", mapOf(MFB to 255), hold = true),
+    Try("asscreen", template = CameraDevice.TEMPLATE_PREVIEW),
+    Try("snapshot", template = CameraDevice.TEMPLATE_VIDEO_SNAPSHOT),
     Try("plain2"),
   )
   private val videos = listOf(
@@ -82,7 +91,25 @@ class QualityTestActivity : Activity() {
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     setContentView(TextView(this).apply { text = "Quality test. Leave the phone still."; textSize = 22f; setPadding(40, 200, 40, 40) })
     folder = File(getExternalFilesDir(null), "quality").apply { mkdirs() }
+    if (intent.getStringExtra("part") == "improve") return improve()
     back.postDelayed({ if (intent.getStringExtra("part") == "engine") engine(0) else run(0) }, 2500) // the app behind lets go of the camera first
+  }
+
+  /** Improves every JPEG in the folder quality/in, without the camera. The results go to quality/out. */
+  private fun improve() {
+    back.post {
+      org.opencv.android.OpenCVLoader.initLocal()
+      val out = File(folder, "out").apply { mkdirs() }
+      File(folder, "in").listFiles().orEmpty().sorted().forEach { file ->
+        runCatching {
+          val made = File(android.net.Uri.parse(Improve.photo(this, android.net.Uri.fromFile(file).toString(), 100)).path!!)
+          made.copyTo(File(out, file.name), overwrite = true)
+          made.delete()
+        }.onFailure { Log.e(TAG, "${file.name} failed", it) }
+      }
+      Log.i(TAG, "ALL DONE")
+      runOnUiThread { finish() }
+    }
   }
 
   private fun run(index: Int) {
@@ -94,7 +121,16 @@ class QualityTestActivity : Activity() {
     val size = if (video) Size(2560, 1440) else map.getOutputSizes(ImageFormat.JPEG).maxByOrNull { it.width.toLong() * it.height }!!
     val big = ImageReader.newInstance(size.width, size.height, if (video) ImageFormat.YUV_420_888 else ImageFormat.JPEG, 3)
     val small = ImageReader.newInstance(1280, 960, ImageFormat.YUV_420_888, 3)
-    small.setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.close() } }, back)
+    // The screen's picture just before each photo, to compare the colours with.
+    var screenAs: String? = null
+    small.setOnImageAvailableListener({ r ->
+      runCatching {
+        r.acquireLatestImage()?.use { image ->
+          screenAs?.let { File(folder, it).outputStream().use { out -> YuvImage(nv21(image), ImageFormat.NV21, image.width, image.height, null).compressToJpeg(Rect(0, 0, image.width, image.height), 95, out) } }
+          screenAs = null
+        }
+      }
+    }, back)
     var over = false
     fun next(note: String) {
       if (over) return
@@ -147,10 +183,14 @@ class QualityTestActivity : Activity() {
           }.build()
           shoot = {
             asked = System.nanoTime()
-            session?.capture(camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            session?.capture(camera.createCaptureRequest(t.template).apply {
               addTarget(big.surface)
               fill(this)
               set(CaptureRequest.JPEG_QUALITY, 100.toByte())
+              if (t.hold) {
+                set(CaptureRequest.CONTROL_AE_LOCK, true)
+                set(CaptureRequest.CONTROL_AWB_LOCK, true)
+              }
               if (t.zsl) set(CaptureRequest.CONTROL_ENABLE_ZSL, true)
             }.build(), object : CameraCaptureSession.CaptureCallback() {
               override fun onCaptureCompleted(s: CameraCaptureSession, q: CaptureRequest, r: TotalCaptureResult) = tell(name, r)
@@ -162,10 +202,13 @@ class QualityTestActivity : Activity() {
               var told = 0
               s.setRepeatingRequest(live, object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(x: CameraCaptureSession, q: CaptureRequest, r: TotalCaptureResult) {
-                  if (video && ++told == 45) tell(name, r)
+                  if (++told == 45) tell("$name screen", r)
                 }
               }, back)
-              if (!video) back.postDelayed({ shoot() }, 1800)
+              if (!video) {
+                back.postDelayed({ screenAs = "$name-screen.jpeg" }, 1600)
+                back.postDelayed({ shoot() }, 1800)
+              }
             }
             override fun onConfigureFailed(s: CameraCaptureSession) = next("no session")
           })
@@ -255,8 +298,22 @@ class QualityTestActivity : Activity() {
     }
   }
 
+  private fun nv21(image: Image): ByteArray {
+    val w = image.width
+    val h = image.height
+    val out = ByteArray(w * h * 3 / 2)
+    val (y, u, v) = image.planes
+    for (row in 0 until h) for (x in 0 until w) out[row * w + x] = y.buffer.get(row * y.rowStride + x * y.pixelStride)
+    var i = w * h
+    for (row in 0 until h / 2) for (x in 0 until w / 2) {
+      out[i++] = v.buffer.get(row * v.rowStride + x * v.pixelStride)
+      out[i++] = u.buffer.get(row * u.rowStride + x * u.pixelStride)
+    }
+    return out
+  }
+
   private fun tell(name: String, r: TotalCaptureResult) {
-    Log.i(TAG, "$name: ${(r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0) / 1000} us ISO ${r.get(CaptureResult.SENSOR_SENSITIVITY)} boost ${r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)} noise ${r.get(CaptureResult.NOISE_REDUCTION_MODE)} edge ${r.get(CaptureResult.EDGE_MODE)}")
+    Log.i(TAG, "$name: ${(r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0) / 1000} us ISO ${r.get(CaptureResult.SENSOR_SENSITIVITY)} boost ${r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)} noise ${r.get(CaptureResult.NOISE_REDUCTION_MODE)} edge ${r.get(CaptureResult.EDGE_MODE)} white ${r.get(CaptureResult.COLOR_CORRECTION_GAINS)} tone ${r.get(CaptureResult.TONEMAP_MODE)}")
   }
 
   private fun luma(image: Image): ByteArray {

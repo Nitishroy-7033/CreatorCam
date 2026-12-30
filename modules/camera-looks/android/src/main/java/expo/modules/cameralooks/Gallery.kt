@@ -6,12 +6,18 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.RectF
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 
 /**
  * The photos and videos this app put in the phone's gallery. The app can read, change and delete its own items
@@ -77,6 +83,52 @@ object Gallery {
     return Uri.fromFile(file).toString()
   }
 
+  /**
+   * One part of a photo in as much detail as it has, for looking closely. `part` is left, top, width and height as
+   * shares of the upright photo. A picture larger than `most` on both sides comes smaller: the screen cannot show more.
+   */
+  fun part(context: Context, uri: String, part: List<Double>, most: Int): String {
+    val parsed = Uri.parse(uri)
+    val open = { context.contentResolver.openInputStream(parsed) ?: throw LookFailedException("Could not read the photo") }
+    val exif = open().use { ExifInterface(it) }
+    val reader = open().use {
+      @Suppress("DEPRECATION") // the new one needs Android 12
+      BitmapRegionDecoder.newInstance(it, false)
+    } ?: throw LookFailedException("This photo cannot be read in parts")
+    val picture = try {
+      // From the photo as it is stored to how it is shown, the same way as Pictures.load.
+      val turn = Matrix().apply {
+        if (exif.isFlipped) postScale(-1f, 1f)
+        postRotate(exif.rotationDegrees.toFloat())
+      }
+      val whole = RectF(0f, 0f, reader.width.toFloat(), reader.height.toFloat())
+      val shown = RectF().also { turn.mapRect(it, whole) }
+      val wanted = RectF(
+        shown.left + shown.width() * part[0].toFloat(),
+        shown.top + shown.height() * part[1].toFloat(),
+        shown.left + shown.width() * (part[0] + part[2]).toFloat(),
+        shown.top + shown.height() * (part[1] + part[3]).toFloat(),
+      )
+      Matrix().also { turn.invert(it) }.mapRect(wanted)
+      val area = Rect().also { wanted.round(it) }
+      if (!area.intersect(0, 0, reader.width, reader.height)) throw LookFailedException("Nothing to show there")
+      val options = BitmapFactory.Options().apply {
+        inSampleSize = generateSequence(1) { it * 2 }.first { maxOf(area.width(), area.height()) / (it * 2) < most }
+      }
+      val raw = reader.decodeRegion(area, options) ?: throw LookFailedException("Could not read the photo")
+      if (turn.isIdentity) raw else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, turn, true).also { if (it !== raw) raw.recycle() }
+    } finally {
+      reader.recycle()
+    }
+    val folder = File(context.cacheDir, "closeup").apply { mkdirs() }
+    // Only the newest ones can still be on the screen.
+    folder.listFiles()?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+    val file = File(folder, "${UUID.randomUUID()}.jpg")
+    FileOutputStream(file).use { picture.compress(Bitmap.CompressFormat.JPEG, 97, it) }
+    picture.recycle()
+    return Uri.fromFile(file).toString()
+  }
+
   /** Deletes the items for good. Gives how many could not be deleted. */
   fun delete(context: Context, uris: List<String>): Int = uris.count { uri ->
     runCatching { context.contentResolver.delete(Uri.parse(uri), null, null) > 0 }.getOrDefault(false).not()
@@ -132,6 +184,40 @@ object Gallery {
     return uri.toString()
   }
 
+  /** Gives the photo file `to` the place that the photo file `from` has, if any. */
+  fun copyPlace(from: String, to: String) {
+    val old = ExifInterface(Uri.parse(from).path!!)
+    val place = PLACE.mapNotNull { tag -> old.getAttribute(tag)?.let { tag to it } }
+    if (place.isEmpty()) return
+    ExifInterface(Uri.parse(to).path!!).apply {
+      for ((tag, value) in place) setAttribute(tag, value)
+      saveAttributes()
+    }
+  }
+
+  /**
+   * Puts the file `next` in the place of a photo that was just saved from the file `old`. Not when the person has
+   * edited or deleted the photo meanwhile. Says whether it did. If the writing fails, the old photo is put back.
+   */
+  fun swap(context: Context, uri: String, old: String, next: String): Boolean {
+    val parsed = Uri.parse(uri)
+    val resolver = context.contentResolver
+    val before = File(Uri.parse(old).path!!)
+    val after = File(Uri.parse(next).path!!)
+    val size = runCatching { resolver.openFileDescriptor(parsed, "r")?.use { it.statSize } }.getOrNull()
+    if (size == null || size != before.length() || after.length() == 0L) return false
+    val put = { file: File ->
+      resolver.openOutputStream(parsed, "wt")?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: throw LookFailedException("Could not write the photo")
+    }
+    try {
+      put(after)
+    } catch (e: Exception) {
+      put(before)
+      throw e
+    }
+    return true
+  }
+
   /** Writes over a photo of the app. */
   fun replacePhoto(context: Context, uri: String, picture: Bitmap, quality: Int) {
     val parsed = Uri.parse(uri)
@@ -153,6 +239,12 @@ object Gallery {
       exif.saveAttributes()
     }
   }
+
+  private val PLACE = arrayOf(
+    ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE,
+    ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
+    ExifInterface.TAG_GPS_DATESTAMP, ExifInterface.TAG_GPS_TIMESTAMP,
+  )
 
   private val KEPT = arrayOf(
     ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_ORIGINAL,

@@ -1,4 +1,4 @@
-import { Aperture, Crop, FileImage, Focus, Hand, Image as ImageIcon, Sparkles, Sun, Timer, Volume2, Zap } from 'lucide-react-native';
+import { Aperture, Crop, FileImage, Focus, Hand, Image as ImageIcon, Sparkles, Sun, Timer, Volume2, WandSparkles, Zap } from 'lucide-react-native';
 
 import { canSaveHeic } from '../storage';
 import { StagedList } from '../components/StagedList';
@@ -14,7 +14,8 @@ export function PhotoTab({ link }: TabProps) {
         {link('photoRatio', Crop, 'Aspect Ratio', { hint: 'Only for photos' })}
         {link('photoQuality', Aperture, 'Photo Quality', { hint: 'Lower quality makes smaller files' })}
         {canSaveHeic() && link('photoFormat', FileImage, 'Photo Format')}
-        <ToggleRow k="mergeHdr" icon={Sun} title="HDR" hint="Mixes three photos, so bright windows and dark corners both show. Takes longer: hold still. Only in Photo mode" />
+        <ToggleRow k="mergeHdr" icon={Sun} title="HDR" hint="Mixes up to three photos when a scene has very bright or very dark parts. Those photos take longer: hold still. Only in Photo mode" />
+        <ToggleRow k="improvePhotos" icon={WandSparkles} title="Improve Photos" hint="After a photo is saved, the app takes away grain, makes details clearer and brightens dark parts a little. Not for Night and Documents" />
         {link('defaultFilter', Sparkles, 'Default Filter', { hint: 'Also used when you open Video', last: true })}
       </Section>
 

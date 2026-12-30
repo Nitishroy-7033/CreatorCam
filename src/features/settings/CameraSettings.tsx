@@ -83,6 +83,8 @@ export type Settings = {
   photoRatio: string;
   /** Off until the user turns it on: it makes a photo take longer. An older setting that did nothing had another name. */
   mergeHdr: boolean;
+  /** Each photo is made better in the background, after it was saved. */
+  improvePhotos: boolean;
   shutterSound: boolean;
   shutterFlash: boolean;
   // Video
@@ -188,6 +190,7 @@ export const DEFAULTS: Settings = {
   photoFormat: 'JPEG',
   photoRatio: '4:3',
   mergeHdr: false,
+  improvePhotos: true,
   shutterSound: true,
   shutterFlash: true,
   videoResolution: '4K',

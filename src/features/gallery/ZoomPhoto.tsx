@@ -1,8 +1,12 @@
-import { useRef } from 'react';
-import { Animated, Image, PanResponder, StyleSheet } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, Image, PanResponder, PixelRatio, StyleSheet } from 'react-native';
+
+import { galleryPart } from '../../../modules/camera-looks';
 
 type Props = {
   uri: string;
+  /** Width divided by height of the photo. */
+  shape: number;
   width: number;
   height: number;
   /** Zoomed in or not: the pager must not turn the page while the photo is zoomed. */
@@ -14,9 +18,12 @@ type Props = {
 
 const MOST = 5;
 const DOUBLE = 280; // ms between two taps of a double tap
+const REST = 250; // ms without movement before the part in view is read in full detail
+
+type Part = { uri: string; left: number; top: number; width: number; height: number };
 
 /** A photo that zooms with two fingers or a double tap, moves when zoomed, and closes when pulled down. */
-export function ZoomPhoto({ uri, width, height, onZoom, onTap, onClose }: Props) {
+export function ZoomPhoto({ uri, shape, width, height, onZoom, onTap, onClose }: Props) {
   const scale = useRef(new Animated.Value(1)).current;
   const x = useRef(new Animated.Value(0)).current;
   const y = useRef(new Animated.Value(0)).current;
@@ -24,6 +31,45 @@ export function ZoomPhoto({ uri, width, height, onZoom, onTap, onClose }: Props)
   const now = useRef({ s: 1, x: 0, y: 0, start: { s: 1, x: 0, y: 0, d: 0, mx: 0, my: 0 }, two: false, pulling: false, lastTap: 0, tapTimer: 0 as unknown as ReturnType<typeof setTimeout> });
   const props = useRef({ width, height, onZoom, onTap, onClose });
   props.current = { width, height, onZoom, onTap, onClose };
+
+  // The phone shows a photo with at most 2048 points on its long side, which looks soft when zoomed in. So once the
+  // photo rests, the part in view is read again in full detail and laid on top.
+  const [part, setPart] = useState<Part | null>(null);
+  const partTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const partTurn = useRef(0); // a slow answer for an older place must not win
+  const sharpen = () => {
+    clearTimeout(partTimer.current);
+    const turn = ++partTurn.current;
+    const { s, x: px, y: py } = now.current;
+    if (s <= 1.01) return setPart(null);
+    partTimer.current = setTimeout(async () => {
+      const { width: w, height: h } = props.current;
+      const tall = shape < w / h;
+      const photo = { width: tall ? h * shape : w, height: tall ? h : w / shape };
+      const edge = { left: (w - photo.width) / 2, top: (h - photo.height) / 2 };
+      const left = Math.max(edge.left, w / 2 - (w / 2 + px) / s);
+      const top = Math.max(edge.top, h / 2 - (h / 2 + py) / s);
+      const right = Math.min(edge.left + photo.width, w / 2 + (w / 2 - px) / s);
+      const bottom = Math.min(edge.top + photo.height, h / 2 + (h / 2 - py) / s);
+      if (right - left < 1 || bottom - top < 1) return;
+      const shares = [(left - edge.left) / photo.width, (top - edge.top) / photo.height, (right - left) / photo.width, (bottom - top) / photo.height];
+      try {
+        const sharp = await galleryPart(uri, shares, Math.round(PixelRatio.getPixelSizeForLayoutSize(Math.max(w, h))));
+        if (turn === partTurn.current) setPart({ uri: sharp, left, top, width: right - left, height: bottom - top });
+      } catch {
+        // an app build without it, or a photo that cannot be read in parts: the softer picture stays
+      }
+    }, REST);
+  };
+  useEffect(
+    () => () => {
+      clearTimeout(partTimer.current);
+      partTurn.current = -1;
+    },
+    [],
+  );
+  const sharpenRef = useRef(sharpen);
+  sharpenRef.current = sharpen;
 
   const clampXY = (s: number, px: number, py: number) => {
     const { width: w, height: h } = props.current;
@@ -47,6 +93,7 @@ export function ZoomPhoto({ uri, width, height, onZoom, onTap, onClose }: Props)
       x.setValue(px);
       y.setValue(py);
     }
+    sharpenRef.current();
     if (wasZoomed !== s > 1.01) props.current.onZoom(s > 1.01);
   };
 
@@ -122,6 +169,7 @@ export function ZoomPhoto({ uri, width, height, onZoom, onTap, onClose }: Props)
     <Animated.View {...pan.panHandlers} style={{ width, height, overflow: 'hidden', opacity: fade }}>
       <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateY: pull }, { scale: shrink }, { translateX: x }, { translateY: y }, { scale }] }]}>
         <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="contain" resizeMethod="scale" accessibilityLabel="Photo" />
+        {part && <Image source={{ uri: part.uri }} style={{ position: 'absolute', left: part.left, top: part.top, width: part.width, height: part.height }} resizeMode="stretch" resizeMethod="none" fadeDuration={0} />}
       </Animated.View>
     </Animated.View>
   );

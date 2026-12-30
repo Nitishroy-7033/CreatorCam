@@ -16,6 +16,19 @@ class HdrStackTest {
     assertEquals(listOf(-5), HdrStack.plan(15, -20, 20, 0.1f, false))
   }
 
+  private fun pixels(vararg parts: Pair<Int, Int>) = parts.flatMap { (level, count) -> List(count * 3) { level.toByte() } }.toByteArray()
+
+  @Test fun `more photos only when there is something too bright or too dark`() {
+    assertEquals(false to false, HdrStack.help(pixels(120 to 1000)))
+    assertEquals(true to false, HdrStack.help(pixels(120 to 980, 250 to 20)))
+    assertEquals(false to true, HdrStack.help(pixels(120 to 900, 10 to 100)))
+    assertEquals(false to false, HdrStack.help(pixels(120 to 999, 250 to 1)))
+  }
+
+  @Test fun `a red lamp counts as too bright although it is not white`() {
+    assertEquals(true, HdrStack.help(ByteArray(3000) { if (it % 3 == 2) 250.toByte() else 60 }).first)
+  }
+
   @Test fun `nothing for a camera that cannot change its brightness`() {
     assertEquals(emptyList<Int>(), HdrStack.plan(0, 0, 0, 0f, false))
     assertEquals(emptyList<Int>(), HdrStack.plan(0, 0, 0, 0.1f, false))
@@ -36,5 +49,27 @@ class HdrStackTest {
     assertEquals(180, table[120])
     assertEquals(255, table[160])
     assertEquals(255, table[199])
+  }
+
+  @Test fun `the darker photo keeps the light of the normal one and only white is spread out`() {
+    val match = IntArray(256) { minOf(255, it * 4) }
+    val table = HdrStack.likeNormal(match)
+    for (i in 0..52) assertEquals(match[i], table[i])
+    assertTrue(table[60] < 255)
+    assertEquals(255, table[255])
+    assertTrue(table.toList().zipWithNext().all { (a, b) -> a <= b })
+  }
+
+  @Test fun `a scene without white is left as it is`() {
+    val match = IntArray(256) { it / 2 }
+    assertEquals(match.toList(), HdrStack.likeNormal(match).toList())
+  }
+
+  @Test fun `only deep shadows are lifted`() {
+    val match = IntArray(256) { it * it / 255 }
+    val table = HdrStack.liftShadows(match)
+    assertTrue(table[60] > match[60])
+    for (i in 180..255) assertEquals(match[i], table[i])
+    assertTrue(table.toList().zipWithNext().all { (a, b) -> a <= b })
   }
 }
