@@ -1,7 +1,7 @@
 /** The things you change without touching the page itself. */
 
 /**
- * Where the Download APK button goes. `npm run publish:github` puts the app next to the page and its name in here.
+ * Where the Download APK button goes. `npm run publish:github` puts the address on the Releases page in here.
  * While this is empty the page says the download is coming soon, so no button leads nowhere.
  */
 export const APK_URL: string = import.meta.env.VITE_APK_URL ?? './CreatorCamera.apk';

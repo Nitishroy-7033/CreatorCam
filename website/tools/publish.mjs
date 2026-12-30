@@ -1,18 +1,20 @@
 /**
- * Builds the page, puts the app next to it and pushes both to the gh-pages branch, which GitHub Pages shows.
+ * Puts the app on the Releases page of GitHub, then builds the website and pushes it to the gh-pages branch, which
+ * GitHub Pages shows. It needs the GitHub command-line tool, signed in once with `gh auth login`.
  *   npm run publish:github -- path/to/app.apk          build and push
  *   npm run publish:github -- path/to/app.apk --dry    build only, into dist
- * Next to them goes version.json, which the app reads to find its updates.
+ * Next to the page goes version.json, which the app reads to find its updates.
  * The app file is never kept in the source branches.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, cpSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, cpSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { notesOf } from './notes.mjs';
 
+const REPO = 'Nitishroy-7033/CreatorCam';
 const SITE = 'https://nitishroy-7033.github.io/CreatorCam/';
 /** Our release key. Phones refuse an update with any other key, so nothing else may be published. This number is not a secret. */
 const OUR_KEY = 'c4114c0cbf783d628480f40ff389c9f07d6f383092c50255009cb03637da40e2';
@@ -20,7 +22,6 @@ const OUR_KEY = 'c4114c0cbf783d628480f40ff389c9f07d6f383092c50255009cb03637da40e
 const [apk, dry] = process.argv.slice(2);
 if (!apk) throw new Error('Name the APK file to publish.');
 const bytes = statSync(apk).size;
-if (bytes > 99e6) throw new Error('GitHub takes files up to 100 MB. Build the APK for fewer processors.');
 
 // What is in the file counts, not what app.json says.
 const sdk = process.env.ANDROID_HOME ?? 'E:/dev/android-sdk';
@@ -36,17 +37,33 @@ const live = await fetch(`${SITE}version.json?t=${Date.now()}`);
 if (!live.ok && live.status !== 404) throw new Error(`The page answered ${live.status}, so the published version is not known. Try again.`);
 if (live.ok && (await live.json()).code >= Number(code)) throw new Error('This version or a newer one is already published. Raise version and versionCode in app.json.');
 
-// Each version has its own file name, so an old copy on a server is never taken for the new one.
+const tag = `v${version}`;
 const name = `CreatorCamera-${version}.apk`;
-const env = { ...process.env, VITE_APK_SIZE: `${Math.round(bytes / 1e6)} MB`, VITE_APK_URL: `./${name}`, VITE_APK_VERSION: version };
+const address = `https://github.com/${REPO}/releases/download/${tag}/${name}`;
+const env = { ...process.env, VITE_APK_SIZE: `${Math.round(bytes / 1e6)} MB`, VITE_APK_URL: address, VITE_APK_VERSION: version };
 execFileSync('npm run build', { stdio: 'inherit', shell: true, env });
-copyFileSync(apk, join('dist', name));
 const sha256 = createHash('sha256').update(readFileSync(apk)).digest('hex');
-writeFileSync('dist/version.json', JSON.stringify({ version, code: Number(code), url: SITE + name, size: bytes, sha256, notes }, null, 2));
+writeFileSync('dist/version.json', JSON.stringify({ version, code: Number(code), url: address, size: bytes, sha256, notes }, null, 2));
 writeFileSync('dist/.nojekyll', '');
 if (dry) process.exit(0);
 
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8' }).trim();
+
+// The release names the commit it was made from, so that commit has to be on GitHub.
+if (git('.', 'status', '--porcelain')) throw new Error('Commit your changes first, so the release names the right code.');
+const commit = git('.', 'rev-parse', 'HEAD');
+if (!git('.', 'branch', '-r', '--contains', commit)) throw new Error('Push this branch first, so GitHub has the code of the release.');
+const installed = join(process.env.ProgramFiles ?? '', 'GitHub CLI', 'gh.exe');
+const gh = (...a) => execFileSync(existsSync(installed) ? installed : 'gh', [...a, '--repo', REPO], { encoding: 'utf8' }).trim();
+// A second try after a lost connection finds the release of the first one.
+const made = JSON.parse(gh('release', 'list', '--json', 'tagName')).some((r) => r.tagName === tag);
+if (basename(apk) !== name) throw new Error(`The file has to be called ${name}.`);
+if (made) gh('release', 'upload', tag, apk, '--clobber');
+else gh('release', 'create', tag, apk, '--target', commit, '--title', `Creator Camera ${version}`, '--notes', notes.map((n) => `- ${n}`).join('\n'));
+const published = await fetch(address);
+if (!published.ok || createHash('sha256').update(Buffer.from(await published.arrayBuffer())).digest('hex') !== sha256) throw new Error('The file on the Releases page is not right. The website was not changed.');
+console.log(`Released ${tag}.`);
+
 const url = git('.', 'remote', 'get-url', 'origin');
 const work = mkdtempSync(join(tmpdir(), 'pages-'));
 const exists = git('.', 'ls-remote', '--heads', 'origin', 'gh-pages');
