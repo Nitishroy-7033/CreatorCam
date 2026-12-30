@@ -134,6 +134,8 @@ export type Settings = {
   streamQuality: string;
   streamFps: number;
   streamSound: boolean;
+  /** In OneClick this phone is only a microphone. */
+  streamMicOnly: boolean;
   // Capture helpers
   gridStyle: string;
   levelLine: boolean;
@@ -217,6 +219,7 @@ export const DEFAULTS: Settings = {
   streamQuality: '720p',
   streamFps: 30,
   streamSound: false,
+  streamMicOnly: false,
   gridStyle: '3x3',
   levelLine: false,
   sliderStyle: 'Curve',
@@ -247,6 +250,16 @@ export const DEFAULTS: Settings = {
 };
 
 const STORAGE_KEY = 'camera-settings-v1';
+
+/** The text of the teleprompter, for code outside of a screen. */
+export async function readScript(): Promise<string> {
+  try {
+    const { prompterScript } = JSON.parse((await AsyncStorage.getItem(STORAGE_KEY)) ?? '{}') as { prompterScript?: string };
+    return prompterScript ?? '';
+  } catch {
+    return '';
+  }
+}
 
 /** Saved settings on top of the defaults, so settings added in later versions get a value. */
 function readSaved(raw: string): Settings {

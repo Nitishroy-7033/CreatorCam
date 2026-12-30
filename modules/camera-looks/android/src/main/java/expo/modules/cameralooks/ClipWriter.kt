@@ -63,8 +63,14 @@ class ClipWriter(
   private var ears: Thread? = null
   /** True while the sound comes from another phone (RemoteMic) instead of a microphone. */
   @Volatile private var remote = false
+  /** True while the sound comes from the microphone that StreamOut has open, because one phone should not open it twice. */
+  @Volatile private var shared = false
+  /** Called once with the moment of the first picture, in System.nanoTime. */
+  @Volatile var onBegun: ((Long) -> Unit)? = null
   /** The full-quality copy the other phone records alongside, if any. */
   var copyId: String? = null
+  /** How the phone moved, written behind the video. The engine fills it. */
+  @Volatile var trail: TurnTrail? = null
   /** The other phone dropped during this clip and the phone's own microphone filled the rest, so its copy does not fit. */
   @Volatile var lostRemote = false
     private set
@@ -129,7 +135,10 @@ class ClipWriter(
   }
 
   fun frameSent(at: Long) {
-    if (frames++ == 0) Log.i(TAG, "first picture at $at")
+    if (frames++ == 0) {
+      Log.i(TAG, "first picture at $at")
+      onBegun?.invoke(startedAt)
+    }
   }
 
   /** When the clip's first picture was taken, in System.nanoTime. 0 before that. */
@@ -158,6 +167,10 @@ class ClipWriter(
           source = null
           remoteSource = RemoteMic.label
           copyId = RemoteMic.startCopy()
+        } else if (shared) {
+          StreamOut.feed.clear()
+          source = null
+          remoteSource = null
         } else {
           microphone!!.startRecording()
           source = microphone?.routedDevice
@@ -294,7 +307,7 @@ class ClipWriter(
     if (problem != null) Log.e(TAG, "The clip ended early", problem)
     // A file that closes properly can be played up to where the problem was, so it is kept.
     val good = closed.isSuccess && writing && frames > 0
-    if (!good) output.delete()
+    if (!good) output.delete() else runCatching { trail?.addTo(output) }
     onDone(
       if (good) Result.success(output)
       else Result.failure(problem ?: closed.exceptionOrNull() ?: LookFailedException("Too short. Record a little longer."))
@@ -360,7 +373,8 @@ class ClipWriter(
   private fun openSound(): Boolean {
     try {
       remote = choice.remote && RemoteMic.connected
-      if (!remote) openMicrophone(choice.device)
+      shared = !remote && choice.shared && StreamOut.hears
+      if (!remote && !shared) openMicrophone(choice.device)
       val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 2).apply {
         setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
         setInteger(MediaFormat.KEY_BIT_RATE, 192_000)
@@ -389,7 +403,7 @@ class ClipWriter(
     var have = 0
     var heardAt = System.nanoTime()
     while (have < CHUNK) {
-      val got = if (mic == null) RemoteMic.feed.read(piece, have, CHUNK - have) else mic.read(piece, have, CHUNK - have, AudioRecord.READ_NON_BLOCKING)
+      val got = if (mic == null) (if (remote) RemoteMic.feed else StreamOut.feed).read(piece, have, CHUNK - have) else mic.read(piece, have, CHUNK - have, AudioRecord.READ_NON_BLOCKING)
       if (got < 0) return got
       have += got
       if (have >= CHUNK) break
@@ -405,8 +419,8 @@ class ClipWriter(
   /** Reads the microphone, gives each piece the time it was really heard, and encodes it. */
   private fun listen() {
     Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-    // Null while the sound comes from the other phone.
-    var mic: AudioRecord? = if (remote) null else microphone!!
+    // Null while the sound comes from the other phone, or from the microphone of the stream.
+    var mic: AudioRecord? = if (remote || shared) null else microphone!!
     var replaced = 0
     val loudness = Loudness(choice.gain, choice.stereo)
     val codec = audio!!
@@ -461,6 +475,7 @@ class ClipWriter(
             lostRemote = true
           }
           remote = false
+          shared = false
           remoteSource = null
           mic = replaceMicrophone()
           // The new one counts from zero and at another moment. The hole is filled with silence below.
@@ -483,7 +498,7 @@ class ClipWriter(
         val earliest = minOf(before, lately)
         var heard = earliest + read * 1_000_000_000L / RATE
         // The other phone heard it a moment before it arrived here.
-        if (mic == null) heard -= RemoteMic.delayNs
+        if (mic == null) heard -= if (remote) RemoteMic.delayNs else StreamOut.micDelayNs
         if (trusted && mic != null && mic.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
           val told = stamp.nanoTime + (read - stamp.framePosition) * 1_000_000_000L / RATE
           // Some phones (a TECNO LJ7 for one) name a time that is still to come, about 0.26 s ahead. Sound would
@@ -500,7 +515,7 @@ class ClipWriter(
         if (at != null) {
           if (first < 0) {
             first = at
-            if (mic == null) traceStart = at
+            if (remote) traceStart = at
           }
           // The encoder counts samples and ignores later times, so the count itself has to stay right, also after a pause.
           var ahead = at - (first + kept * pieceTime)

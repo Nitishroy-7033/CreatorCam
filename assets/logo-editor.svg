@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="1024" height="1024">
+  <!-- App tile -->
+  <rect width="100" height="100" rx="23" fill="#FFFFFF"/>
+
+  <!-- Preview screen (same body style as the camera logo) -->
+  <rect x="13" y="15" width="74" height="52" rx="13" fill="#202124"/>
+
+  <!-- Four-color ring (same ring as the camera lens) -->
+  <g fill="none" stroke-width="9" transform="rotate(-135 50 41)">
+    <circle cx="50" cy="41" r="15" stroke="#EA4335" stroke-dasharray="23.56 70.69"/>
+    <circle cx="50" cy="41" r="15" stroke="#FBBC04" stroke-dasharray="23.56 70.69" stroke-dashoffset="-23.56"/>
+    <circle cx="50" cy="41" r="15" stroke="#34A853" stroke-dasharray="23.56 70.69" stroke-dashoffset="-47.12"/>
+    <circle cx="50" cy="41" r="15" stroke="#4285F4" stroke-dasharray="23.56 70.69" stroke-dashoffset="-70.68"/>
+  </g>
+
+  <!-- Play button in place of the lens dot -->
+  <path d="M46.6 35.2 L46.6 46.8 L56.4 41 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/>
+
+  <!-- Timeline: four clips -->
+  <rect x="13" y="74" width="24" height="11" rx="3.5" fill="#EA4335"/>
+  <rect x="40" y="74" width="14" height="11" rx="3.5" fill="#FBBC04"/>
+  <rect x="57" y="74" width="19" height="11" rx="3.5" fill="#34A853"/>
+  <rect x="79" y="74" width="8" height="11" rx="3.5" fill="#4285F4"/>
+</svg>

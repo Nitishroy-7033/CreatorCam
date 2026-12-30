@@ -136,6 +136,8 @@ class CameraLooksModule : Module() {
     "fps" to StreamOut.fps,
     "sound" to StreamOut.sound,
     "viewers" to StreamOut.viewers,
+    "computer" to StreamOut.toComputer,
+    "id" to StreamOut.id,
   )
 
   private fun remoteMicState() = mapOf(
@@ -241,7 +243,7 @@ class CameraLooksModule : Module() {
       AsyncFunction("seek") { view: EditPlayer, seconds: Double -> view.seek(seconds) }.runOnQueue(Queues.MAIN)
     }
 
-    Events("onSlowMotion", "onJoin", "onMicrophones", "onVolumeKey", "onTilt", "onRemoteMic", "onObs", "onEditExport")
+    Events("onSlowMotion", "onJoin", "onMicrophones", "onVolumeKey", "onTilt", "onRemoteMic", "onObs", "onEditExport", "onHandoff")
 
     // Another phone as the microphone. Its state changes arrive as onRemoteMic; the list of microphones changes with it.
     OnStartObserving("onRemoteMic") {
@@ -265,6 +267,11 @@ class CameraLooksModule : Module() {
       StreamOut.onCommand = null
     }
     Function("obsStart") { long: Int, short: Int, fps: Int, held: Int, sound: Boolean -> StreamOut.start(context, long, short, fps, held, sound) }
+    Function("obsComputer") { long: Int, short: Int, fps: Int, held: Int, link: String, mic: String, soundOnly: Boolean ->
+      val device = if (mic.startsWith(Microphones.REMOTE) || mic == Microphones.AUTO) null else Microphones.find(context, mic)
+      StreamOut.start(context, long, short, fps, held, true, link, device, soundOnly)
+    }
+    Function("obsSay") { json: String, keep: Boolean -> StreamOut.say(json, keep) }
     Function("obsStop") { StreamOut.stop() }
     Function("obsState") { StreamOut.load(context); obsState() }
     Function("obsQuality") { long: Int, short: Int, fps: Int -> StreamOut.quality(long, short, fps) }
@@ -397,6 +404,18 @@ class CameraLooksModule : Module() {
         result.fold({ promise.resolve(it) }, { promise.reject(it as? LookFailedException ?: LookFailedException("The video could not be made: ${it.message}", it)) })
       }
     }.runOnQueue(Queues.MAIN)
+
+    // A studio project for OneClick on a computer.
+    AsyncFunction("computerCheck") Coroutine { link: String -> withContext(Dispatchers.IO) { Handoff.check(link) } }
+    AsyncFunction("computerAsk") Coroutine { link: String, what: String -> withContext(Dispatchers.IO) { Handoff.ask(link, what) } }
+    AsyncFunction("computerSend") Coroutine { link: String, title: String, json: String, files: List<String>, luts: List<String> ->
+      handoff { report -> Handoff.send(context, link, title, json, files, luts, report) }
+    }
+    AsyncFunction("computerSave") Coroutine { title: String, json: String, files: List<String>, luts: List<String> ->
+      handoff { report -> Handoff.save(context, title, json, files, luts, report) }
+    }
+    AsyncFunction("computerLuts") Coroutine { link: String, have: List<String> -> withContext(Dispatchers.IO) { Handoff.luts(context, link, have) } }
+    Function("computerCancel") { Handoff.cancel() }
 
     // The gallery page: the photos and videos of this app, and its photo editor.
     AsyncFunction("galleryList") Coroutine { -> withContext(Dispatchers.IO) { Gallery.list(context) } }
@@ -544,6 +563,25 @@ class CameraLooksModule : Module() {
   }
 
   /** Every photo size of the main back or front camera, as "4080x3060". */
+  /** Runs a transfer away from the screen thread. The screen stays on, because Android stops the app soon after it goes dark. */
+  private suspend fun <T> handoff(run: ((Int) -> Unit) -> T): T {
+    val screen = appContext.currentActivity?.window?.decorView
+    withContext(Dispatchers.Main) { screen?.keepScreenOn = true }
+    var told = -1
+    try {
+      return withContext(Dispatchers.IO) {
+        run { percent ->
+          if (percent != told) {
+            told = percent
+            sendEvent("onHandoff", mapOf("percent" to percent))
+          }
+        }
+      }
+    } finally {
+      withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { screen?.keepScreenOn = false }
+    }
+  }
+
   private fun photoSizes(front: Boolean): List<String> {
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     val facing = if (front) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK

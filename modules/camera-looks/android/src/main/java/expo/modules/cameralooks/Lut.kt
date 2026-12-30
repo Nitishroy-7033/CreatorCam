@@ -171,6 +171,11 @@ class Lut(val size: Int, val from: FloatArray, val to: FloatArray, private val v
     fun import(context: Context, uri: Uri): Pair<String, String> {
       val name = nameOf(context, uri)
       val lut = (context.contentResolver.openInputStream(uri) ?: throw LookFailedException("The file could not be opened")).use { parse(it.bufferedReader()) }
+      return save(context, lut) to name
+    }
+
+    /** Keeps a table inside the app and gives its place. */
+    fun save(context: Context, lut: Lut): String {
       val file = File(folder(context), "${UUID.randomUUID()}.lut")
       DataOutputStream(file.outputStream().buffered()).use { out ->
         out.writeInt(lut.size)
@@ -178,13 +183,19 @@ class Lut(val size: Int, val from: FloatArray, val to: FloatArray, private val v
         for (v in lut.to) out.writeFloat(v)
         out.write(ByteArray(lut.values.size * 4).also { ByteBuffer.wrap(it).asFloatBuffer().put(lut.values) })
       }
-      return file.path to name
+      return file.path
     }
 
     fun delete(context: Context, path: String) {
       val file = File(path)
       if (file.parentFile == folder(context)) file.delete()
       synchronized(loaded) { loaded.remove(path) }
+    }
+
+    /** A table that came from OneClick: one byte for each colour value, red fastest. */
+    fun ofBytes(size: Int, from: FloatArray, to: FloatArray, rgb: ByteArray): Lut {
+      if (size !in 2..65 || rgb.size != size * size * size * 3 || (0..2).any { !(to[it] > from[it]) }) throw LookFailedException("This LUT is damaged")
+      return Lut(size, from, to, FloatArray(rgb.size) { (rgb[it].toInt() and 255) / 255f })
     }
 
     private fun nameOf(context: Context, uri: Uri): String {

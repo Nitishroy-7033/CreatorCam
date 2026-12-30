@@ -260,6 +260,8 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   private var gyroGap = Long.MIN_VALUE
   /** The corrections for the newest picture of the first camera, or null when stabilization is off. */
   private var fixes: FloatArray? = null
+  /** The newest picture, for a clip that is made steady on the computer. Null when nothing is known about it. */
+  private var shot: Shot? = null
 
   /** What the lens and the sensor of a camera are like. */
   private class Lens(val focal: Double, val shape: Double, val width: Int)
@@ -313,7 +315,10 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   /** Works out how the picture taken at `time` has to be moved. */
   private fun steadyFrame(from: Input, time: Long) {
     val lens = lens
-    if (steady <= 0f || dual != null || lens == null) {
+    // A clip without stabilization keeps how the phone moved, so it can be made steady later.
+    val keeps = steady <= 0f && clip != null
+    shot = null
+    if ((steady <= 0f && !keeps) || dual != null || lens == null) {
       fixes = null
       handler.removeCallbacks(restGyro)
       feel(false)
@@ -325,14 +330,33 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     val short = from.size.height.toDouble() / from.size.width
     // Video uses only the middle lines of the sensor, and fewer when zoomed in.
     val part = minOf(1.0, short / lens.shape) / zoom
-    shake.margin = steady.toDouble()
     val turn = from.turn
-    fixes = shake.correct(
-      Shot(
-        time + shift, exposure, (skew * part).toLong(), (skew * (1 - part) / 2).toLong(), lens.focal * zoom, short, from.front,
-        turn[1].toDouble(), turn[5].toDouble(), turn[13].toDouble(),
-      ),
+    val now = Shot(
+      time + shift, exposure, (skew * part).toLong(), (skew * (1 - part) / 2).toLong(), lens.focal * zoom, short, from.front,
+      turn[1].toDouble(), turn[5].toDouble(), turn[13].toDouble(),
     )
+    shot = now
+    if (keeps) {
+      fixes = null
+      return
+    }
+    shake.margin = steady.toDouble()
+    fixes = shake.correct(now)
+  }
+
+  /** Remembers for the clip how the phone was turned at this picture. `at` is its time in the clip. */
+  private fun keepTurn(writer: ClipWriter, from: Input?, at: Long) {
+    if (dual != null || fixes != null || box != null) {
+      writer.trail?.spoil()
+      return
+    }
+    val now = shot ?: return
+    if (from == null) return // a held picture while the camera is swapped
+    // The part of the camera picture that is in the file, for an upright phone.
+    val want = size.width.toDouble() / size.height
+    val trail = writer.trail
+      ?: TurnTrail(writer.held, !mirrorFront, now.short * minOf(1.0, want / now.short) * cutX, minOf(1.0, now.short / want) * cutY).also { writer.trail = it }
+    shake.turnOf(now)?.let { trail.add(at, lastTime, it, now.focal, now.front) }
   }
 
   /** For tests: moves the time of the pictures against the gyroscope, in nanoseconds. */
@@ -690,6 +714,7 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
         EGLExt.eglPresentationTimeANDROID(display, out.surface, at)
         EGL14.eglSwapBuffers(display, out.surface)
         writer.frameSent(at)
+        keepTurn(writer, from, at)
       }
     }
     drawStream(boxed, done, simple, front)

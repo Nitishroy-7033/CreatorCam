@@ -553,7 +553,7 @@ object RemoteMic {
       n
     }
 
-    private fun put(bytes: ByteArray, count: Int) = synchronized(lock) {
+    fun put(bytes: ByteArray, count: Int) = synchronized(lock) {
       for (i in 0 until count) ring[((writeAt + i) % ring.size).toInt()] = bytes[i]
       writeAt += count
       if (writeAt - readAt > ring.size) readAt = writeAt - ring.size // nobody reads: keep only the newest

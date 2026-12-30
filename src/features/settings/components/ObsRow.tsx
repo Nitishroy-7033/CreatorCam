@@ -1,4 +1,4 @@
-import { AudioLines, FlipHorizontal, Gauge, KeyRound, MonitorPlay, RefreshCw, Timer } from 'lucide-react-native';
+import { AudioLines, Clapperboard, FlipHorizontal, Gauge, KeyRound, Mic, MonitorPlay, RefreshCw, Timer } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Alert, Pressable, Switch } from 'react-native';
@@ -6,7 +6,9 @@ import { Alert, Pressable, Switch } from 'react-native';
 import { AnimatedIcon } from '../../../components/AnimatedIcon';
 
 import { copyText, obsNewCode } from '../../../../modules/camera-looks/index';
-import { startStream, stopStream, useObs } from '../../stream/streamControl';
+import { savedComputer } from '../../studio/computer';
+import { startStream, startToComputer, stopStream, useObs } from '../../stream/streamControl';
+import { useOriginals } from '../../stream/originals';
 import { useCameraSettings } from '../CameraSettings';
 import { ACCENT, RowShell, ToggleRow } from './SettingRows';
 
@@ -17,10 +19,14 @@ import { ACCENT, RowShell, ToggleRow } from './SettingRows';
 export function StreamSection({ link }: { link: (key: 'streamQuality' | 'streamFps', icon: typeof Gauge, title: string, extra?: { hint?: string; last?: boolean }) => ReactNode }) {
   const s = useCameraSettings();
   const obs = useObs();
-  const on = obs.state !== 'off' && obs.state !== 'error';
+  const waiting = useOriginals();
+  const running = obs.state !== 'off' && obs.state !== 'error';
+  const [on, toComputer] = [running && !obs.computer, running && !!obs.computer];
   const short = obs.link.replace('https://', '');
   const hint =
-    obs.state === 'live'
+    toComputer
+      ? 'The camera is in OneClick now'
+      : obs.state === 'live'
       ? `Live on ${obs.viewers === 1 ? '1 laptop' : `${obs.viewers} laptops`} · ${obs.height}p ${obs.fps} fps · tap to copy the link`
       : obs.state === 'waiting'
         ? `Open ${short} on the laptop · tap to copy`
@@ -37,6 +43,14 @@ export function StreamSection({ link }: { link: (key: 'streamQuality' | 'streamF
       else stopStream();
     } catch {}
   };
+  const flipComputer = async (v: boolean) => {
+    try {
+      if (!v) return stopStream();
+      const code = await savedComputer();
+      if (code) startToComputer(s, code);
+      else Alert.alert('Connect your computer', 'On the computer, open OneClick and choose “Connect phone”. Then open Scan in the camera and point it at the code. You need to do this only once.');
+    } catch {}
+  };
   const [spins, setSpins] = useState(0);
   const renew = () =>
     Alert.alert('New stream code?', 'The old code and link stop working. Put the new link in OBS again.', [
@@ -45,6 +59,19 @@ export function StreamSection({ link }: { link: (key: 'streamQuality' | 'streamF
     ]);
   return (
     <>
+      <RowShell
+        icon={Clapperboard}
+        title="Live in OneClick"
+        hint={
+          waiting && !toComputer
+            ? `${waiting === 1 ? '1 recording still goes' : `${waiting} recordings still go`} to the computer. Keep both apps open`
+            : toComputer
+            ? obs.state === 'live' ? 'Connected · OneClick starts and stops the recording' : 'Connecting…'
+            : obs.computer && obs.message ? obs.message : 'See and record this camera on the computer, also with several phones. Uses your Wi-Fi only'
+        }
+        right={<Switch value={toComputer} onValueChange={flipComputer} trackColor={{ true: ACCENT }} />}
+      />
+      <ToggleRow k="streamMicOnly" icon={Mic} title="Only as a Microphone" hint="OneClick gets the sound of this phone, without the picture. Switch Live in OneClick off and on after a change" />
       <RowShell
         icon={MonitorPlay}
         title="Stream to Laptop / OBS"

@@ -656,7 +656,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     lateinit var made: ClipWriter
     made = ClipWriter(
       Pictures.newFile(context, "mp4"), down, across, short, values.hevc, values.quality, held, sound,
-      SoundChoice(device, values.clean, values.stereo, values.gain, remote), values.fps, values.limit,
+      SoundChoice(device, values.clean, values.stereo, values.gain, remote, shared = !wantsRemote), values.fps, values.limit,
       bitrate = values.bitrate,
       onFull = { main.execute { if (clip === made) endClip() } },
     ) { result ->
@@ -668,9 +668,11 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
         main.execute { clipDone(result.map { Uri.fromFile(it).toString() }) }
       }
     }
+    made.onBegun = { at -> main.execute { onStudio(mapOf("kind" to "begun", "at" to at / 1e6)) } }
     made.start()
     engine.record(made)
     clip = made
+    StreamOut.recording = true
     emptyWaits = 0
     if (values.background) stayBehindLock(true)
     if (recordSound && !made.hasSound) onStudio(mapOf("kind" to "hint", "message" to "Recording without sound"))
@@ -697,7 +699,8 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
       val live = trace.bins.copyOf(trace.count)
       val copy = AudioSwap.envelope(wavFile, wav, 20_000)
       val offset = AudioSwap.align(began - made.startedAt, live, made.traceStart, copy)
-      AudioSwap.swap(file, wavFile, wav, offset)
+      // The new file has only picture and sound, so how the phone moved is written once more.
+      if (AudioSwap.swap(file, wavFile, wav, offset)) made.trail?.addTo(file)
     } catch (e: Exception) {
       android.util.Log.e("StudioView", "full-quality sound not used", e)
     } finally {
@@ -720,6 +723,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
   private fun clipDone(result: Result<String>) {
     clip = null
     ending = false
+    StreamOut.recording = false
     keepScreenOn = false
     cameraOwner?.letGo()
     stayBehindLock(false)

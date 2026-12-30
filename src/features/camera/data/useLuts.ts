@@ -1,16 +1,26 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 
-import { deleteLut, importLut } from '../../../../modules/camera-looks/index';
+import { computerLuts, deleteLut, importLut } from '../../../../modules/camera-looks/index';
 import { effectMatrix, effectSmooth, fxList } from './effects';
-import { type ColorMatrix, filterMatrix } from './filters';
+import { type ColorMatrix, FILTER_NAMES, filterMatrix } from './filters';
 
 /** A colour look the user brought in from a .cube file. `path` is its place inside the app and also its id. */
-export type SavedLut = { path: string; name: string };
+export type SavedLut = { path: string; name: string; /** Its id in OneClick, when it came from there. */ from?: string };
 type Stored = { luts: SavedLut[]; amounts: Record<string, number> };
 
 const STORAGE_KEY = 'camera-luts-v1';
 const IDENTITY: ColorMatrix = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+
+/** The user's own looks, for code outside of a screen. */
+export async function readLuts(): Promise<SavedLut[]> {
+  try {
+    const data = JSON.parse((await AsyncStorage.getItem(STORAGE_KEY)) ?? '{}') as Partial<Stored>;
+    return Array.isArray(data.luts) ? data.luts : [];
+  } catch {
+    return [];
+  }
+}
 
 /** The user's own looks, and how strong every look is (0 to 100, for built-in filters too). Kept on the phone. */
 export function useLuts() {
@@ -77,6 +87,16 @@ export function useLuts() {
         return [...all, { path: picked.path, name }];
       });
       return picked;
+    },
+    /** Gets the LUTs of OneClick on the connected computer. Gives how many are new. */
+    addFromComputer: async (code: string): Promise<number> => {
+      const found = await computerLuts(code, luts.flatMap((l) => l.from ?? []));
+      // A look that this phone gave to OneClick comes back with its own name.
+      const own = new Set([...FILTER_NAMES, ...luts.map((l) => l.name)]);
+      const fresh = found.filter((l) => !own.has(l.name));
+      for (const l of found) if (own.has(l.name)) deleteLut(l.path).catch(() => {});
+      setLuts((all) => [...all, ...fresh.map((l) => ({ path: l.path, name: l.name, from: l.id }))]);
+      return fresh.length;
     },
     rename: (path: string, name: string) => setLuts((all) => all.map((l) => (l.path === path ? { ...l, name } : l))),
     remove: (path: string) => {

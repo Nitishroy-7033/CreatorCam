@@ -1,10 +1,11 @@
-import { Pause, Radio } from 'lucide-react-native';
+import { Circle, Pause, Radio, Square } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ObsState } from '../../../modules/camera-looks/index';
 import { AnimatedIcon } from '../../components/AnimatedIcon';
+import { useOriginals } from './originals';
 import { setOnAir } from './streamControl';
 
 const DIM_AFTER_MS = 20_000;
@@ -22,11 +23,13 @@ function clock(seconds: number) {
  * the phone can change the picture by accident. The laptop panel has every control. Pause (here or on the laptop)
  * gives the phone back. After 20 s it goes dark to save battery; a touch brings it back.
  */
-export function StreamLock({ obs }: { obs: ObsState }) {
+export function StreamLock({ obs, since, onStop }: { obs: ObsState; /** When the recording for OneClick began, or null. */ since: number | null; onStop: () => void }) {
   const insets = useSafeAreaInsets();
   const started = useRef(Date.now());
   const [now, setNow] = useState(Date.now());
   const [dim, setDim] = useState(false);
+  const waiting = useOriginals();
+  const lost = obs.computer && obs.state !== 'live';
   const dimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const wake = () => {
@@ -43,28 +46,36 @@ export function StreamLock({ obs }: { obs: ObsState }) {
     };
   }, []);
 
-  const viewers = obs.viewers === 1 ? '1 laptop watching' : `${obs.viewers} laptops watching`;
+  const viewers = lost ? 'Looking for OneClick…' : obs.computer ? 'Connected' : obs.viewers === 1 ? '1 laptop watching' : `${obs.viewers} laptops watching`;
   return (
     <View style={styles.cover} onStartShouldSetResponder={() => true} onResponderGrant={wake}>
       {dim ? (
-        <Text style={styles.dimText}>Live · tap to wake</Text>
+        <Text style={styles.dimText}>{since === null ? 'Live' : 'Recording'} · tap to wake</Text>
       ) : (
         <View style={[styles.inner, { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 40 }]}>
           <View style={styles.badge}>
-            <AnimatedIcon icon={Radio} size={16} color="#FFF" motion="zap" />
-            <Text style={styles.badgeText}>LIVE</Text>
+            <AnimatedIcon icon={since === null ? Radio : Circle} size={16} color="#FFF" motion="zap" />
+            <Text style={styles.badgeText}>{since === null ? 'LIVE' : 'RECORDING'}</Text>
           </View>
-          <Text style={styles.time}>{clock(Math.floor((now - started.current) / 1000))}</Text>
+          <Text style={styles.time}>{clock(Math.max(0, Math.floor((now - (since ?? started.current)) / 1000)))}</Text>
           <Text style={styles.sub}>{viewers} · {obs.height}p {obs.fps} fps{obs.sound ? ' · mic on' : ''}</Text>
           <View style={styles.codeBox}>
-            <Text style={styles.codeLabel}>STREAM CODE</Text>
-            <Text style={styles.code}>{obs.code}</Text>
+            <Text style={styles.codeLabel}>{obs.computer ? 'LIVE IN' : 'STREAM CODE'}</Text>
+            <Text style={styles.code}>{obs.computer ? 'OneClick' : obs.code}</Text>
           </View>
-          <Text style={styles.note}>The phone is locked while live. Change looks, beauty and the camera from the laptop panel.</Text>
-          <Pressable style={({ pressed }) => [styles.pause, pressed && { opacity: 0.8 }]} onPress={() => setOnAir(false)} accessibilityLabel="Pause the stream">
-            <AnimatedIcon icon={Pause} size={20} color="#111" motion="pop" />
-            <Text style={styles.pauseText}>Pause</Text>
-          </Pressable>
+          {waiting > 0 && <Text style={styles.sub}>{waiting === 1 ? '1 recording still goes' : `${waiting} recordings still go`} to OneClick</Text>}
+          <Text style={styles.note}>The phone is locked while live. {since !== null ? 'It records in full quality and sends that to OneClick afterwards.' : obs.computer ? 'OneClick starts and stops the recording.' : 'Change looks, beauty and the camera from the laptop panel.'}</Text>
+          {since === null ? (
+            <Pressable style={({ pressed }) => [styles.pause, pressed && { opacity: 0.8 }]} onPress={() => setOnAir(false)} accessibilityLabel="Pause the stream">
+              <AnimatedIcon icon={Pause} size={20} color="#111" motion="pop" />
+              <Text style={styles.pauseText}>Pause</Text>
+            </Pressable>
+          ) : (
+            <Pressable style={({ pressed }) => [styles.pause, styles.stop, pressed && { opacity: 0.8 }]} onPress={onStop} accessibilityLabel="Stop the recording">
+              <AnimatedIcon icon={Square} size={20} color="#FFF" motion="pop" />
+              <Text style={[styles.pauseText, styles.stopText]}>Stop Recording</Text>
+            </Pressable>
+          )}
         </View>
       )}
     </View>
@@ -83,6 +94,8 @@ const styles = StyleSheet.create({
   code: { color: '#FFF', fontSize: 28, fontWeight: '600', letterSpacing: 4, marginTop: 4, fontFamily: 'monospace' },
   note: { color: '#9A9AA0', fontSize: 14, textAlign: 'center', lineHeight: 20, marginTop: 12 },
   pause: { marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FF9500', paddingHorizontal: 40, paddingVertical: 16, borderRadius: 30 },
+  stop: { backgroundColor: '#FF3B30' },
+  stopText: { color: '#FFF' },
   pauseText: { color: '#111', fontSize: 17, fontWeight: '700' },
   dimText: { color: '#555', fontSize: 14 },
 });

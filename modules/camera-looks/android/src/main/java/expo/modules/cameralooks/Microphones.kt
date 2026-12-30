@@ -21,6 +21,8 @@ class SoundChoice(
   val gain: Float = 1f,
   /** True to hear another phone through RemoteMic instead of a microphone of this one. */
   val remote: Boolean = false,
+  /** True to hear along with the live picture for OneClick, which has the microphone open already. */
+  val shared: Boolean = false,
 )
 
 /** The microphones that are connected right now. Each has a key that stays the same when it is plugged in again. */

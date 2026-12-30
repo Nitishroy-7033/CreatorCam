@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Clapperboard,
   Crop,
   Focus as FocusIcon,
   Grid3x3,
@@ -59,6 +60,9 @@ type Props = {
   onFilters: () => void;
   onBeauty: () => void;
   onScript: () => void;
+  /** Null hides the tile (the mode cannot record for the shoot list of OneClick). */
+  onShots: (() => void) | null;
+  shotOn: boolean;
   onAllSettings: () => void;
 };
 
@@ -111,6 +115,7 @@ export function QuickSheet(p: Props) {
         {p.isPhoto && <QuickTile icon={Sun} name="HDR" value={onOff(s.mergeHdr)} on={s.mergeHdr} motion="spin" onPress={() => flip('mergeHdr')} />}
         <QuickTile icon={Sparkles} name="Filters" value={p.filterName} on={p.filterOn} motion="zap" onPress={away(p.onFilters)} />
         {p.beautyOn !== null && <QuickTile icon={Smile} name="Beauty" value={onOff(p.beautyOn)} on={p.beautyOn} motion="nod" onPress={away(p.onBeauty)} />}
+        {p.onShots && <QuickTile icon={Clapperboard} name="Shoot List" value={p.shotOn ? 'Shot picked' : 'OneClick'} on={p.shotOn} motion="nod" onPress={away(p.onShots)} />}
         {p.liveLook && (
           <>
             <QuickTile

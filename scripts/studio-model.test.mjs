@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import * as m from '../src/features/studio/model/project.ts';
+import { computerName, isComputerCode, makeHandoff, makeShot, makeTake, readShootList } from '../src/features/studio/model/handoff.ts';
 
 const video = (seconds, more = {}) => ({ ...m.newClip({ uri: 'file:///a.mp4', kind: 'video', seconds }), ...more });
 const project = (...clips) => m.addClips(m.newProject('Test'), clips);
@@ -163,4 +164,42 @@ test('clips of a vlog come in the order they were filmed', () => {
   const clips = [{ uri: 'c', taken: 30 }, { uri: 'x' }, { uri: 'a', taken: 10 }, { uri: 'y' }, { uri: 'b', taken: 20 }];
   assert.deepEqual(m.byTime(clips).map((c) => c.uri), ['x', 'y', 'a', 'b', 'c']);
   assert.equal(clips[0].uri, 'c'); // the folder itself keeps its order
+});
+
+test('a project for OneClick has each file once, its looks and its Adjust values', () => {
+  const p = project(video(5, { look: 'Warm' }), video(5, { look: '/luts/a.lut', adjust: { brightness: 1 } }), video(5, { look: '/luts/a.lut' }));
+  const probe = { uri: 'file:///a.mp4', name: 'a', kind: 'video', seconds: 5, width: 1080, height: 1920 };
+  const { json, files, luts } = makeHandoff(p, m.filesOf(p).map(() => probe), 'Hello there. ', { matrixOf: () => [1], adjustOf: (a) => (a.brightness ? [2] : null), isLut: (l) => l.endsWith('.lut'), nameOf: () => 'Mine' });
+  const pack = JSON.parse(json);
+  assert.deepEqual(files, ['file:///a.mp4']);
+  assert.deepEqual(luts, ['/luts/a.lut']);
+  assert.deepEqual(pack.looks, { Warm: { name: 'Warm', matrix: [1] }, '/luts/a.lut': { name: 'Mine', file: 0 } });
+  assert.deepEqual(pack.adjusts, { [p.clips[1].id]: [2] });
+  assert.equal(pack.files[0].name, 'a.mp4');
+  assert.equal(pack.script, 'Hello there.');
+});
+
+test('the code of OneClick is known and tells the name of the computer', () => {
+  assert.ok(isComputerCode('creatorcamera://oneclick?h=1.2.3.4&p=1&k=x&n=My%20PC'));
+  assert.ok(!isComputerCode('https://example.com/creatorcamera://oneclick?'));
+  assert.equal(computerName('creatorcamera://oneclick?h=1&n=My%20PC'), 'My PC');
+  assert.equal(computerName('creatorcamera://oneclick?n=%E0%A4%A'), 'your computer');
+});
+
+test('a new clip for the shoot list of OneClick', () => {
+  assert.equal(readShootList('null'), null);
+  assert.equal(readShootList('[]'), null);
+  const list = readShootList('{"project":{"id":"p","name":"Trip"},"shots":[{"id":"s","text":"What is it? / Tell","seconds":2},{"text":"no id"}]}');
+  assert.equal(list.shots.length, 1);
+  const made = JSON.parse(makeShot(list, list.shots[0], { uri: 'file:///a.mp4', name: 'x', kind: 'video', seconds: 5, width: 1080, height: 1920 }));
+  assert.deepEqual(made.shot, { id: 's', project: 'p' });
+  assert.equal(made.files[0].name, 'What is it Tell.mp4');
+});
+
+test('a recording that was made live goes to its place in OneClick', () => {
+  const take = { id: 't', project: 'p', device: 'phone', after: 0, more: false };
+  const made = JSON.parse(makeTake(take, 'Phone 10-15', { uri: 'file:///a.mp4', name: 'x', kind: 'video', seconds: 5, width: 1080, height: 1920 }));
+  assert.equal(made.app, 'creatorcam');
+  assert.deepEqual(made.take, take);
+  assert.equal(made.files[0].name, 'Phone 10-15.mp4');
 });

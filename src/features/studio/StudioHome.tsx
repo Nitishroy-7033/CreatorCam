@@ -1,4 +1,4 @@
-import { ArrowLeft, Clapperboard, Copy, EllipsisVertical, Film, Pencil, Plus, Trash2 } from 'lucide-react-native';
+import { ArrowLeft, Clapperboard, Copy, EllipsisVertical, FileDown, Film, MonitorUp, Pencil, Plus, Trash2 } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Dialog, Portal, useTheme } from 'react-native-paper';
@@ -9,9 +9,11 @@ import { showToast } from '../../components/Toast';
 import type { VlogFolder } from '../vlog/useVlog';
 import { formatTime } from './clock';
 import { useClipPicture } from './components/ClipPicture';
+import { HandoffDialog } from './components/HandoffDialog';
 import { MediaPicker, type Picked, pickVlogClips } from './components/MediaPicker';
 import { RenameDialog } from './components/RenameDialog';
 import { RoundButton } from './components/ui';
+import { handOff } from './computer';
 import { editProbe } from '../../../modules/camera-looks/index';
 import { byTime, newClip, newId, newProject, ratioFor, type StudioProject, totalLength } from './model/project';
 import { deleteProject, loadProjects, loadVlogFolders, saveProject } from './storage';
@@ -188,6 +190,8 @@ export function StudioHome({ folder: wanted, files, onFolderTaken, onBack, onOpe
 
       {picking && <MediaPicker onClose={() => setPicking(false)} onPick={(picked) => void create(picked).catch(() => showToast('error', 'Not saved', 'The phone may be out of space.'))} />}
 
+      <HandoffDialog onScan={onBack} />
+
       {renaming && <RenameDialog name={renaming.name} onSave={(name) => void change(saveProject({ ...renaming, name }))} onClose={() => setRenaming(null)} />}
 
       <Portal>
@@ -197,6 +201,8 @@ export function StudioHome({ folder: wanted, files, onFolderTaken, onBack, onOpe
             {[
               { icon: Pencil, name: 'Rename', run: (p: StudioProject) => setRenaming(p) },
               { icon: Copy, name: 'Duplicate', run: (p: StudioProject) => change(saveProject({ ...p, id: newId(), name: `${p.name} copy`, created: Date.now(), changed: Date.now() })) },
+              { icon: MonitorUp, name: 'Send to OneClick', run: (p: StudioProject) => handOff(p, 'wifi') },
+              { icon: FileDown, name: 'Save as a file for OneClick', run: (p: StudioProject) => handOff(p, 'file') },
               { icon: Trash2, name: 'Delete', run: (p: StudioProject) => setDeleting(p) },
             ].map((item) => (
               <Pressable

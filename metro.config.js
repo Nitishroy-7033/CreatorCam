@@ -12,4 +12,11 @@ config.transformer.getTransformOptions = async () => ({
   },
 });
 
+// Gradle keeps socket files in android/build/uds that Metro cannot read. Watching them
+// crashes Metro with EACCES, so skip the native build folders.
+config.resolver.blockList = [
+  ...[].concat(config.resolver.blockList ?? []),
+  /[\\/]android[\\/](build|app[\\/]build|\.gradle)[\\/].*/,
+];
+
 module.exports = config;

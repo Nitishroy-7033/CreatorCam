@@ -58,6 +58,12 @@ type NativeModule = {
   editExport(plan: string, options: EditOptions): Promise<string>;
   editSync(a: string, b: string): Promise<{ offset: number; score: number }>;
   editSaveSound(uri: string, name: string): Promise<string>;
+  computerCheck(link: string): Promise<string>;
+  computerAsk(link: string, what: string): Promise<string>;
+  computerSend(link: string, title: string, json: string, files: string[], luts: string[]): Promise<void>;
+  computerSave(title: string, json: string, files: string[], luts: string[]): Promise<string>;
+  computerLuts(link: string, have: string[]): Promise<{ id: string; name: string; path: string }[]>;
+  computerCancel(): void;
   shapePhoto(uri: string, shape: number[], quality: number): Promise<string>;
   makeupPhoto(uri: string, makeup: number[], quality: number): Promise<string>;
   smoothPhoto(uri: string, strength: number, quality: number): Promise<string>;
@@ -89,6 +95,8 @@ type NativeModule = {
   obsState(): ObsState;
   obsTurned(degrees: number): void;
   obsNewCode(): void;
+  obsComputer(long: number, short: number, fps: number, held: number, link: string, mic: string, soundOnly: boolean): void;
+  obsSay(json: string, keep: boolean): void;
   obsPause(on: boolean): void;
   watchPlace(on: boolean): Promise<void>;
   tagPlace(uri: string, video: boolean): Promise<boolean>;
@@ -102,7 +110,7 @@ type NativeModule = {
   addListener(event: 'onObs', listener: (e: ObsState | { command: string }) => void): { remove(): void };
   videoAbilities(): VideoAbilities;
   addListener(event: 'onMicrophones', listener: (e: { list: string[] }) => void): { remove(): void };
-  addListener(event: 'onSlowMotion' | 'onJoin' | 'onEditExport', listener: (e: { percent: number }) => void): { remove(): void };
+  addListener(event: 'onSlowMotion' | 'onJoin' | 'onEditExport' | 'onHandoff', listener: (e: { percent: number }) => void): { remove(): void };
 };
 
 export type LookViewRef = {
@@ -187,6 +195,8 @@ export type StudioEvent =
   | { kind: 'progress'; value: number }
   /** Seconds the finished time lapse will last. */
   | { kind: 'length'; value: number }
+  /** The first picture of a clip, in milliseconds of the clock that OneClick compares. */
+  | { kind: 'begun'; at: number }
   | { kind: 'code'; text: string }
   /** 64 counts of how many points have each brightness, dark to bright. Sent while the histogram is on. */
   | { kind: 'histogram'; bins: number[] }
@@ -444,9 +454,17 @@ export type ObsState = {
   sound: boolean;
   /** Laptop pages watching now. */
   viewers: number;
+  /** It goes to OneClick on a computer, not to a page. Missing in an app built before that existed. */
+  computer?: boolean;
+  /** The name OneClick knows this phone by. It never changes. */
+  id?: string;
 };
 /** Starts the stream. `long` and `short` are the picture size, `held` how the phone is turned (0, 90, 180, 270). */
 export const obsStart = bind('obsStart');
+/** Starts the stream to OneClick on the computer with this code, with sound. */
+export const obsComputer = bind('obsComputer');
+/** A message for OneClick about the recording on this phone. `keep`: also for a connection that is made later. */
+export const obsSay = bind('obsSay');
 export const obsStop = bind('obsStop');
 export const obsState = bind('obsState');
 /** New size or frame rate, without dropping the laptops. */
@@ -489,6 +507,18 @@ export const editWave = bind('editWave');
 export const editSync = bind('editSync');
 /** Puts a finished sound file into the phone's Music folder and gives its address. */
 export const editSaveSound = bind('editSaveSound');
+/** Tries the code of OneClick and gives the name of that computer. */
+export const computerCheck = bind('computerCheck');
+/** Asks OneClick for something and gives the answer as JSON. */
+export const computerAsk = bind('computerAsk');
+export const computerSend = bind('computerSend');
+/** Writes the package of a project to Download/Creator Camera and gives its address. */
+export const computerSave = bind('computerSave');
+/** Copies the LUTs of OneClick to the phone, without those in `have`. */
+export const computerLuts = bind('computerLuts');
+export const computerCancel = bind('computerCancel');
+/** How much of a project has gone to the computer, in percent. */
+export const onHandoff = (listener: (e: { percent: number }) => void) => native.addListener('onHandoff', listener);
 export const editVoiceStart = bind('editVoiceStart');
 /** Ends the voice recording and gives its file, or null when it was too short or is not wanted. */
 export const editVoiceStop = bind('editVoiceStop');

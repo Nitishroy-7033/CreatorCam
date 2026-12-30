@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Bookmark, Check, FilePlus, Pencil, Trash2, X } from 'lucide-react-native';
+import { Bookmark, Check, FilePlus, MonitorDown, Pencil, Trash2, X } from 'lucide-react-native';
 import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -11,6 +11,7 @@ import { ACCENT, BUTTON_BG, SAMPLE_COLORS } from '../constants';
 import { ADJUST_CONTROLS, type Adjust, adjustMatrix, combine, FILTERS, NO_ADJUST } from '../data/filters';
 import { EFFECT_NAMES, EFFECTS, effectMatrix, fxList } from '../data/effects';
 import type { Luts } from '../data/useLuts';
+import { savedComputer } from '../../studio/computer';
 import { messageOf } from '../utils';
 import { BeautySlider } from './BeautyPanel';
 
@@ -99,6 +100,23 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
       }
     } catch (e) {
       showToast('error', 'LUT not added', messageOf(e));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  /** Copies the LUTs of OneClick from the computer that was scanned. */
+  const addFromComputer = async () => {
+    if (importing) return;
+    const code = await savedComputer();
+    if (!code) return showToast('info', 'Connect your computer first', 'Choose “Connect phone” in OneClick, then point Scan at the code.');
+    setImporting(true);
+    try {
+      const count = await luts.addFromComputer(code);
+      showToast(count ? 'success' : 'info', count ? `${count} new ${count === 1 ? 'look' : 'looks'} from OneClick` : 'No new looks in OneClick');
+      if (count) setTimeout(() => row.current?.scrollToEnd(), 150);
+    } catch (e) {
+      showToast('error', 'Looks not copied', messageOf(e));
     } finally {
       setImporting(false);
     }
@@ -260,6 +278,12 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
                 <AnimatedIcon icon={FilePlus} size={22} color={ACCENT} trigger={importing} />
               </View>
               <Text style={camera.filterName}>Import</Text>
+            </Pressable>
+            <Pressable onPress={addFromComputer} style={camera.filterItem} accessibilityRole="button" accessibilityLabel="Copy the looks of OneClick">
+              <View style={[camera.filterThumb, styles.add]}>
+                <AnimatedIcon icon={MonitorDown} size={22} color={ACCENT} trigger={importing} />
+              </View>
+              <Text style={camera.filterName}>OneClick</Text>
             </Pressable>
             {FILTERS.map((f) => tile(f.name, f.name, { matrix: f.matrix }))}
             {luts.luts.map((l) => tile(l.path, l.name, { lut: l.path }))}

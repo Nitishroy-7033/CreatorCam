@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { obsPause, obsQuality, obsReport, obsStart, obsState, type ObsState, obsStop, watchObs } from '../../../modules/camera-looks/index';
+import { obsComputer, obsPause, obsQuality, obsReport, obsSay, obsStart, obsState, type ObsState, obsStop, watchObs } from '../../../modules/camera-looks/index';
 import { useCameraSettings } from '../settings/CameraSettings';
 import { phoneVideo } from '../settings/useMicrophones';
+import { sendOriginals } from './originals';
 
 /**
  * Stream to Laptop / OBS, the JS side. Laptop pages send commands over the stream's control lane; this file sends them
@@ -34,6 +35,10 @@ export type StreamCommand = {
   onAir?: boolean;
   /** The page asks for the state again. */
   hello?: boolean;
+  /** OneClick lets this camera go. */
+  bye?: boolean;
+  /** OneClick starts or ends its recording. This phone records the same in full quality. */
+  record?: { on: boolean; take: string; project?: string };
 };
 
 /** What the camera screen tells the laptop; null while the camera screen is closed. */
@@ -52,6 +57,7 @@ export type CameraReport = {
 };
 
 let camera: CameraReport | null = null;
+let records = false; // whether this phone can record itself while it is live
 let settingsPart: Record<string, unknown> = {};
 let cameraHandler: ((c: StreamCommand) => void) | null = null;
 let sendTimer: ReturnType<typeof setTimeout> | null = null;
@@ -92,7 +98,7 @@ function sendSoon() {
   sendTimer = setTimeout(() => {
     sendTimer = null;
     try {
-      obsReport(JSON.stringify({ state: { ...settingsPart, camera } }));
+      obsReport(JSON.stringify({ state: { ...settingsPart, camera, records: records && !!camera } }));
     } catch {}
   }, 120);
 }
@@ -101,6 +107,19 @@ function sendSoon() {
 export function reportCamera(next: CameraReport | null) {
   camera = next;
   sendSoon();
+}
+
+/** Tells OneClick whether this phone can keep its own recording. */
+export function reportRecords(can: boolean) {
+  records = can;
+  sendSoon();
+}
+
+/** Tells OneClick what the own recording does. `at`: its first picture, by the clock of this phone. `lost`: there is none. */
+export function tellRecording(now: { take: string; on: boolean; at?: number; lost?: boolean }) {
+  try {
+    obsSay(JSON.stringify({ recording: now }), now.on);
+  } catch {}
 }
 
 /** The camera screen takes the picture commands while it is open. */
@@ -125,6 +144,12 @@ export function useObs(): ObsState {
 export function startStream(s: { streamQuality: string; streamFps: number; streamSound: boolean }) {
   const [long, short] = streamSize(s.streamQuality);
   obsStart(long, short, s.streamFps, 0, s.streamSound);
+}
+
+/** Shows this camera live in OneClick on the connected computer. Always with sound, because it puts several phones in step by it. */
+export function startToComputer(s: { streamQuality: string; streamFps: number; microphone: string; streamMicOnly: boolean }, code: string) {
+  const [long, short] = streamSize(s.streamQuality);
+  obsComputer(long, short, s.streamFps, 0, code, s.microphone, s.streamMicOnly);
 }
 
 export { obsStop as stopStream };
@@ -164,6 +189,9 @@ export function useStreamSync() {
           if (typeof c.mirror === 'boolean') set('mirrorFront', c.mirror);
           if (typeof c.onAir === 'boolean') setOnAir(c.onAir);
           if (c.hello) sendSoon();
+          if (c.bye) return obsStop();
+          // No camera screen is open, so there is nobody who could record.
+          if (c.record?.on && !cameraHandler) tellRecording({ take: c.record.take, on: false, lost: true });
           cameraHandler?.(c);
         },
       );
@@ -172,6 +200,11 @@ export function useStreamSync() {
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Recordings that OneClick does not have yet go there as soon as it can be reached.
+  useEffect(() => {
+    void sendOriginals();
+  }, [obs.computer, obs.state === 'live']); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Quality and frame rate change at once; sound needs a new connection (the pages reconnect by themselves).
   useEffect(() => {
     if (!on) return;
@@ -179,7 +212,7 @@ export function useStreamSync() {
     if (long !== obs.width || short !== obs.height || s.streamFps !== obs.fps) obsQuality(long, short, s.streamFps);
   }, [s.streamQuality, s.streamFps]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (on && s.streamSound !== obs.sound) startStream(s);
+    if (on && !obs.computer && s.streamSound !== obs.sound) startStream(s);
   }, [s.streamSound]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

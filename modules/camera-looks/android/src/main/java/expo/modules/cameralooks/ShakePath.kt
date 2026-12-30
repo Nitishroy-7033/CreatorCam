@@ -195,6 +195,9 @@ class ShakePath {
     return m
   }
 
+  /** How the phone was turned in the middle of this picture, for a clip that is made steady later. */
+  fun turnOf(shot: Shot): DoubleArray? = at(shot.start + shot.before + shot.exposure / 2 + shot.lines / 2)
+
   /** How the phone was turned at this moment, or null when that is not known. */
   private fun at(time: Long): DoubleArray? {
     if (count == 0) return null

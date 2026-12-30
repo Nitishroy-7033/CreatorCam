@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Grid3x3,
   Menu,
+  MonitorSmartphone,
   Settings,
   Share2,
   Smile,
@@ -23,6 +24,8 @@ import {
 } from 'lucide-react-native';
 import { Histogram, pushHistogram } from './components/Histogram';
 import { ScriptSheet } from '../teleprompter/ScriptSheet';
+import { connectComputer, sendShot } from '../studio/computer';
+import { computerName, isComputerCode } from '../studio/model/handoff';
 import { TeleprompterOverlay } from '../teleprompter/TeleprompterOverlay';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -92,9 +95,11 @@ import { clampZoom, MAX_ZOOM, ZoomControl } from './components/ZoomControl';
 import { ModeEditor } from './components/ModeEditor';
 import { PickSheets } from './components/PickSheets';
 import { QuickSheet } from './components/QuickSheet';
+import { nameOf, type PickedShot, ShotBanner, ShotDone, ShotSheet } from './components/ShotSheet';
 import { ShutterRow } from './components/ShutterRow';
 import { createZoomStore } from './components/zoomStore';
-import { reportCamera, setCameraHandler, type StreamCommand, useObs, useOnAir } from '../stream/streamControl';
+import { holdOriginals, keepOriginal } from '../stream/originals';
+import { reportCamera, reportRecords, setCameraHandler, type StreamCommand, tellRecording, useObs, useOnAir } from '../stream/streamControl';
 import { StreamLock } from '../stream/StreamLock';
 import { StreamLive } from '../stream/StreamLive';
 import { CurvedCorners } from './components/CurvedTop';
@@ -181,6 +186,9 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const restartRef = useRef(false);
   const [isPaused, setIsPaused] = useState(false);
   const [scriptOpen, setScriptOpen] = useState(false);
+  const [shotsOpen, setShotsOpen] = useState(false);
+  const [shot, setShot] = useState<PickedShot | null>(null); // recorded for the shoot list of OneClick
+  const [shotTake, setShotTake] = useState<{ uri: string; picked: PickedShot } | null>(null); // the clip that was just recorded for it
   const [takeNumber, setTakeNumber] = useState(0); // goes up at each recording start and stop, so the script goes back to the top
   const [countdown, setCountdown] = useState<number | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -345,6 +353,8 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const liveLook = modeInfo?.liveLook ?? false;
   const isPro = mode === 'Pro';
   const isVlog = mode === 'Vlog';
+  const onAir = useOnAir();
+  const canShots = isVideo && isStudio && !isVlog; // the modes that end in finishSession
   const isBackdrop = mode === 'Image Background';
   const isDual = mode === 'Dual Video';
   const [studioReadyKey, setStudioReadyKey] = useState(0); // goes up each time the camera says it is ready
@@ -431,7 +441,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       gain: MIC_VOLUME[settings.micVolume] ?? 1,
       clean: settings.noiseReduction,
       stereo: settings.stereoSound,
-      limit: STOP_AFTER[settings.stopAfter] ?? 0,
+      limit: onAir ? 0 : (STOP_AFTER[settings.stopAfter] ?? 0), // OneClick says when its recording ends
       awake: settings.keepAwake,
       background: settings.backgroundRecording,
       lut,
@@ -446,7 +456,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       makeup: paint,
       fx,
     }),
-    [videoResolution, cut, settings.videoFormat, settings.videoQuality, settings.videoBitrate, settings.videoFps, settings.microphone, settings.micVolume, settings.noiseReduction, settings.stereoSound, settings.stopAfter, settings.keepAwake, settings.backgroundRecording, settings.stabilization, settings.mirrorFront, look, lut, lutAmount, smooth, shape, paint, fx, isBackdrop, backdrop.kind, backdrop.picture],
+    [videoResolution, cut, settings.videoFormat, settings.videoQuality, settings.videoBitrate, settings.videoFps, settings.microphone, settings.micVolume, settings.noiseReduction, settings.stereoSound, settings.stopAfter, onAir, settings.keepAwake, settings.backgroundRecording, settings.stabilization, settings.mirrorFront, look, lut, lutAmount, smooth, shape, paint, fx, isBackdrop, backdrop.kind, backdrop.picture],
   );
   // Flash "On" keeps the light burning, in photo and video. The front camera has no light, so it flashes the normal way.
   // Flash "On" keeps the light burning on either camera (this phone has a front light too).
@@ -498,7 +508,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   const isPausedRef = useRef(isPaused);
   isPausedRef.current = isPaused;
   const blockedRef = useRef(false);
-  blockedRef.current = sheet !== null || filterOpen || beautyOpen || proKey !== null || whiteOpen || vlogOpen;
+  blockedRef.current = sheet !== null || filterOpen || beautyOpen || proKey !== null || whiteOpen || vlogOpen || shotsOpen || !!shotTake;
   const topZoom = useMemo(() => Math.min(MAX_ZOOM, maxZoom(facing === 'front')), [facing]);
   const topZoomRef = useRef(topZoom);
   topZoomRef.current = hasZoom ? topZoom : 1;
@@ -921,8 +931,8 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     }
   }
 
-  async function startSession() {
-    if (startingRef.current) return;
+  async function startSession(): Promise<boolean> {
+    if (startingRef.current) return false;
     startingRef.current = true;
     try {
       setLapse(0);
@@ -932,15 +942,73 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         muteMic(false);
       } catch {} // an app build without mute
       setIsRecording(true);
+      return true;
     } catch (e) {
       showToast('error', 'Could not start', messageOf(e));
+      return false;
     } finally {
       startingRef.current = false;
     }
   }
 
-  async function finishSession() {
+  /** The recording for OneClick that runs now. `first` and `at`: the first picture of the whole and of this file, in milliseconds. `ended`: Stop was pressed. */
+  const live = useRef<{ id: string; project: string; first?: number; at?: number; ended?: boolean } | null>(null);
+  const [liveSince, setLiveSince] = useState<number | null>(null);
+  useEffect(() => holdOriginals(isRecording), [isRecording]);
+
+  /** OneClick starts to record, and this phone records the same in full quality. */
+  async function recordLive(id: string, project: string) {
+    if (live.current?.id === id) return tellRecording({ take: id, on: true, at: live.current.first });
+    if (!canShots || settings.streamMicOnly || recordingRef.current || takingRef.current || startingRef.current || countdown !== null) return tellRecording({ take: id, on: false, lost: true });
+    live.current = { id, project };
+    if (await startSession()) {
+      setLiveSince(Date.now());
+      if (live.current.ended) await finishLive(false);
+      return;
+    }
+    live.current = null;
+    tellRecording({ take: id, on: false, lost: true });
+  }
+
+  /** Stop can also come while a file starts or ends. Then the one that does this sees `ended`. */
+  function stopLive() {
+    if (!live.current) return;
+    live.current.ended = true;
+    finishSession();
+  }
+
+  /** A file is ready. `full`: it ended by itself, for example at 4 GB, and the recording goes on in a new one. */
+  async function finishLive(full: boolean) {
+    const own = live.current!;
+    const { first, at } = own;
+    let saved: Promise<string> | null = null;
+    setTaking(true);
+    try {
+      saved = saveVideo(await studio.current!.stop());
+    } catch (e) {
+      showToast('warning', 'Nothing saved', messageOf(e));
+    } finally {
+      setIsRecording(false);
+      setTaking(false);
+    }
+    const more = full && !!saved && !own.ended && (await startSession());
+    if (!more) {
+      live.current = null;
+      setLiveSince(null);
+      tellRecording({ take: own.id, on: false, lost: !saved && first === undefined });
+    } else if (own.ended) void finishLive(false);
+    saved?.then(
+      (uri) => keepOriginal(uri, { id: own.id, project: own.project, after: ((at ?? 0) - (first ?? 0)) / 1000, more }),
+      (e) => {
+        showToast('error', 'Not saved to the gallery', messageOf(e));
+        tellRecording({ take: own.id, on: false, lost: true });
+      },
+    );
+  }
+
+  async function finishSession(full = false) {
     if (!recordingRef.current || takingRef.current || !studio.current) return;
+    if (live.current) return finishLive(full);
     setTaking(true);
     setHint(mode === 'Panorama' ? 'Joining the panorama…' : '');
     try {
@@ -949,7 +1017,13 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       // Adding a filter takes a while; the next clip can start meanwhile.
       if (isVlog) {
         vlog.add(uri, { look: shownFilter, front: facing === 'front' }).catch((e) => showToast('error', 'Clip not added', messageOf(e)));
-      } else if (isVideo) saveVideo(uri).catch((e) => showToast('error', 'Not saved to the gallery', messageOf(e)));
+      } else if (isVideo) {
+        const wanted = shot;
+        saveVideo(uri).then(
+          (done) => wanted && setShotTake({ uri: done, picked: wanted }),
+          (e) => showToast('error', 'Not saved to the gallery', messageOf(e)),
+        );
+      }
       else await save(await finishPhoto(uri), 'photo');
     } catch (e) {
       showToast('warning', 'Nothing saved', messageOf(e));
@@ -958,6 +1032,28 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
       setHint('');
       setTaking(false);
     }
+  }
+
+  /** Sends the new clip to OneClick, where it lands at its place, and goes on with the next shot of the list. */
+  function sendTake() {
+    if (!shotTake) return;
+    const take = shotTake;
+    const { list, shot: made } = take.picked;
+    const left = list.shots.filter((s) => s.id !== made.id);
+    const next = left[list.shots.indexOf(made)] ?? left[0];
+    setShotTake(null);
+    setShot(next ? { list: { ...list, shots: left }, shot: next } : null);
+    showToast('info', 'Sending the clip…');
+    sendShot(list, made, take.uri).then(
+      () => showToast('success', 'Sent to OneClick', next ? `Next: ${nameOf(next)}` : 'That was the last shot.'),
+      // The shot comes back, so it can be recorded or sent once more.
+      (e) => {
+        showToast('error', 'Not sent', messageOf(e));
+        if (recordingRef.current) return; // the clip is in the gallery, and the shot stays on the list in OneClick
+        setShot(take.picked);
+        setShotTake(take);
+      },
+    );
   }
 
   function onStudio(event: StudioEvent) {
@@ -973,7 +1069,15 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     else if (event.kind === 'hint') setHint(event.message);
     else if (event.kind === 'notice') showToast('warning', event.message);
     else if (event.kind === 'length') setLapse(event.value);
-    else if (event.kind === 'full') finishSession();
+    else if (event.kind === 'begun') {
+      const own = live.current;
+      if (!own) return;
+      own.at = event.at;
+      if (own.first !== undefined) return;
+      own.first = event.at;
+      tellRecording({ take: own.id, on: true, at: own.first });
+    }
+    else if (event.kind === 'full') finishSession(true);
     else if (event.kind === 'error') showToast('error', 'Camera problem', event.message);
     else if (event.kind === 'code') {
       setCode(event.text);
@@ -992,8 +1096,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
   captureRef.current = capture;
 
   // Not while something lies over the camera: there the buttons change the volume as usual.
-  const onAir = useOnAir();
-  const catchKeys = !onAir && settings.volumeButtons !== 'Normal Volume' && cameraAllowed && !onMorePage && !modesOpen && !vlogOpen && sheet === null;
+  const catchKeys = !onAir && settings.volumeButtons !== 'Normal Volume' && cameraAllowed && !onMorePage && !modesOpen && !vlogOpen && !shotsOpen && !shotTake && sheet === null;
   useVolumeKeys(catchKeys, (up, held) => {
     if (settings.volumeButtons === 'Shutter') {
       if (!held) handleShutter();
@@ -1079,12 +1182,14 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     const hasLook = !liveLook && (!!look || !!lut || smooth > 0 || !!shape || !!fx);
     if (!hasLook && (!stamp || stampsLive)) {
       await save(uri, 'video');
-      return;
+      return uri;
     }
     setSavingVideos((n) => n + 1);
     try {
       const looked = hasLook ? await withFallback(applyToVideo(uri, look, smooth, shape, lut, lutAmount, fx), uri) : uri;
-      await save(await stampLater(looked), 'video');
+      const done = await stampLater(looked);
+      await save(done, 'video');
+      return done;
     } finally {
       setSavingVideos((n) => n - 1);
     }
@@ -1286,14 +1391,16 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
 
   const obs = useObs();
   const streamWake = useRef(() => {});
-  // Going live ends a running recording: the phone is locked on the stream screen until Pause.
+  // Going live ends a recording that was started here: the phone is locked on the stream screen until Pause. One of OneClick goes on.
   useEffect(() => {
-    if (onAir && isRecording) handleShutter();
+    if (onAir && isRecording && !live.current) handleShutter();
   }, [onAir]); // eslint-disable-line react-hooks/exhaustive-deps
   // Stream to Laptop / OBS: the laptop panel moves the same controls as the buttons here, and sees what they show.
   const [zoomNow, setZoomNow] = useState(1);
   useEffect(() => zoom.subscribe(() => setZoomNow(zoom.get())), [zoom]);
   setCameraHandler((c: StreamCommand) => {
+    if (c.record?.on) void recordLive(c.record.take, c.record.project ?? '');
+    else if (c.record && live.current?.id === c.record.take) stopLive();
     if (typeof c.filter === 'string' && (LOOK_NAMES.includes(c.filter) || luts.find(c.filter))) {
       setFilterOpen(false);
       setFilter(c.filter);
@@ -1327,6 +1434,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     });
   }, [filter, luts.luts, beauty.values, facing, zoomNow, topZoom, brightness, white, focus?.locked]);
   useEffect(() => () => reportCamera(null), []);
+  useEffect(() => reportRecords(canShots && !settings.streamMicOnly), [canShots, settings.streamMicOnly]);
 
   return (
     <View style={styles.root} onLayout={(e) => setHeight(e.nativeEvent.layout.height)} onTouchStart={() => streamWake.current()} {...swipe.panHandlers}>
@@ -1751,16 +1859,27 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
               </>
             ) : onMorePage ? null : code ? (
               <View style={styles.codeCard}>
-                <Text style={styles.codeText} numberOfLines={3} selectable>{code}</Text>
+                <Text style={styles.codeText} numberOfLines={3} selectable={!isComputerCode(code)}>{isComputerCode(code) ? `OneClick on ${computerName(code)}` : code}</Text>
                 <View style={styles.codeRow}>
                   {/^https?:\/\//i.test(code) && (
                     <CodeButton icon={ExternalLink} label="Open" onPress={() => Linking.openURL(code).catch(() => showToast('error', 'Could not open this link'))} />
                   )}
-                  <CodeButton icon={Copy} label="Copy" onPress={() => {
+                  {/* This code holds the key of the computer, so it is not copied or shared. */}
+                  {isComputerCode(code) && (
+                    <CodeButton icon={MonitorSmartphone} label="Connect" onPress={() => {
+                      setCode(null);
+                      showToast('info', 'Connecting…');
+                      connectComputer(code).then(
+                        (name) => showToast('success', `Connected with ${name}`, 'Send projects from the menu of a project in the Studio.'),
+                        (e) => showToast('error', 'Not connected', messageOf(e)),
+                      );
+                    }} />
+                  )}
+                  {!isComputerCode(code) && <CodeButton icon={Copy} label="Copy" onPress={() => {
                       copyText(code);
                       showToast('success', 'Copied');
-                    }} />
-                  <CodeButton icon={Share2} label="Share" onPress={() => Share.share({ message: code }).catch(() => {})} />
+                    }} />}
+                  {!isComputerCode(code) && <CodeButton icon={Share2} label="Share" onPress={() => Share.share({ message: code }).catch(() => {})} />}
                   <CodeButton icon={X} label="Close" onPress={() => setCode(null)} />
                 </View>
               </View>
@@ -1832,6 +1951,10 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         />
       </View>
 
+      {canShots && shot && !filterOpen && !beautyOpen && (
+        <ShotBanner picked={shot} top={Math.max(frame.top, insets.top + TOP_BAR_HEIGHT) + 10} recording={isRecording} onClear={() => setShot(null)} />
+      )}
+
       {/* Bottom sheets */}
       <PickSheets
         open={sheet}
@@ -1874,14 +1997,18 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
         onFilters={openFilters}
         onBeauty={openBeauty}
         onScript={() => setScriptOpen(true)}
+        onShots={canShots ? () => setShotsOpen(true) : null}
+        shotOn={!!shot}
         onAllSettings={onOpenSettings}
       />
 
       {vlogOpen && <VlogLibrary vlog={vlog} onClose={closeVlog} onExport={exportClips} onEdit={(id) => staysHere() || onOpenStudio(id)} />}
       <ScriptSheet visible={scriptOpen} onClose={() => setScriptOpen(false)} />
+      <ShotSheet visible={shotsOpen} onClose={() => setShotsOpen(false)} picked={shot} onPick={setShot} />
+      <ShotDone picked={shotTake?.picked ?? null} visible={!!shotTake} onSend={sendTake} onAgain={() => setShotTake(null)} />
       <ModeEditor visible={modesOpen} onClose={() => setModesOpen(false)} />
       <ToastHost top={Math.max(frame.top, insets.top + TOP_BAR_HEIGHT) + 10} />
-      {onAir ? <StreamLock obs={obs} /> : <StreamLive obs={obs} wake={streamWake} keepOn={isRecording} paused />}
+      {onAir ? <StreamLock obs={obs} since={liveSince} onStop={stopLive} /> : <StreamLive obs={obs} wake={streamWake} keepOn={isRecording} paused />}
     </View>
   );
 }
