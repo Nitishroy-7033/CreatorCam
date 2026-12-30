@@ -141,13 +141,15 @@ type SheetName = 'flash' | 'timer' | 'ratio' | 'resolution' | 'quick' | null;
 type Props = {
   permissions: Record<PermissionKey, PermissionItem>;
   onOpenPermissions: () => void;
+  /** A recording begins or ends. */
+  onRecording: (on: boolean) => void;
   onOpenSettings: () => void;
   onOpenGallery: () => void;
   /** `folder` is the vlog folder to edit. */
   onOpenStudio: (folder?: string) => void;
 };
 
-export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, onOpenGallery, onOpenStudio }: Props) {
+export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOpenSettings, onOpenGallery, onOpenStudio }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height: windowHeight } = useWindowDimensions();
   // Real height of this page: the window height can leave out the system bars.
@@ -506,6 +508,10 @@ export function CameraScreen({ permissions, onOpenPermissions, onOpenSettings, o
     // Also on stop, so the script is back at the top while waiting for the next take.
     setTakeNumber((n) => n + 1);
   }, [isRecording]);
+  useEffect(() => {
+    onRecording(isRecording);
+    return () => onRecording(false);
+  }, [isRecording, onRecording]);
   const recordingRef = useRef(isRecording);
   recordingRef.current = isRecording;
   const isPausedRef = useRef(isPaused);

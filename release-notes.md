@@ -1,0 +1,20 @@
+# Release notes
+
+The app shows the lines of a new version in its update window. Keep them short, for users.
+
+## 1.1.2
+- Updates download in the background, on Wi-Fi
+- They install by themselves when you are not using the app
+
+## 1.1.1
+- The update window now says clearly why a check did not work
+- The first update that arrives inside the app
+
+## 1.1.0
+- The app can now update itself
+- Photos get cleaner in the background, and the next photo is ready sooner
+- Zoom into gallery photos in full detail
+- Send Studio projects to OneClick on your computer
+
+## 1.0.0
+- The first version

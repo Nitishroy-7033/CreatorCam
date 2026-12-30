@@ -8,6 +8,7 @@ import {
   HardDriveDownload,
   History,
   Info,
+  RefreshCw,
   MapPin,
   Palette,
   PanelTop,
@@ -24,6 +25,7 @@ import {
 import { useMemo } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 
+import { checkForUpdate, installedVersion } from '../../update/update';
 import { askForPlace } from '../../camera/usePlace';
 import { cleanModes } from '../../camera/data/modes';
 import { focusHex, TOP_SLOTS, useCameraSettings } from '../CameraSettings';
@@ -45,6 +47,7 @@ const Dot = ({ color }: { color: string }) => <View style={[styles.dot, { backgr
 /** Settings for photos and videos alike, and for the app itself. */
 export function CommonTab({ link, seed, onOpenModes, onOpenPermissions }: Props) {
   const s = useCameraSettings();
+  const version = useMemo(() => installedVersion()?.name ?? '1.0.0', []);
   const storage = useMemo(() => storageLeft(s), [s]);
 
   function confirmReset() {
@@ -92,13 +95,14 @@ export function CommonTab({ link, seed, onOpenModes, onOpenPermissions }: Props)
         <LinkRow icon={ShieldCheck} title="Permissions" hint="Camera, microphone and gallery" onPress={onOpenPermissions} />
         {link('appTheme', SunMoon, 'App Theme')}
         {link('themeColor', Palette, 'Theme Colour', { thumb: <Dot color={seed} /> })}
+        <RowShell icon={RefreshCw} title="Check for Updates" hint="The app also looks once a day" onPress={() => void checkForUpdate()} />
         <RowShell icon={RotateCcw} title="Reset to Defaults" onPress={confirmReset} />
         <RowShell
           icon={Info}
           title="About"
           last
-          onPress={() => Alert.alert('Creator Camera', 'Version 1.0.0\nA camera for content creators.')}
-          right={<Text style={styles.value}>v1.0.0</Text>}
+          onPress={() => Alert.alert('Creator Camera', `Version ${version}\nA camera for content creators.`)}
+          right={<Text style={styles.value}>v{version}</Text>}
         />
       </Section>
     </StagedList>

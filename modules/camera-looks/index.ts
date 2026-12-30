@@ -68,6 +68,15 @@ type NativeModule = {
   computerSave(title: string, json: string, files: string[], luts: string[]): Promise<string>;
   computerLuts(link: string, have: string[]): Promise<{ id: string; name: string; path: string }[]>;
   computerCancel(): void;
+  appVersion(): { name: string; code: number };
+  updateAllowed(): boolean;
+  updateAllow(): Promise<void>;
+  updateDownload(url: string, name: string, size: number, sha: string, wifiOnly: boolean): Promise<string>;
+  updateQuiet(): boolean;
+  updateLater(path: string): void;
+  updateClean(): Promise<void>;
+  updateInstall(path: string): Promise<void>;
+  updateCancel(): void;
   shapePhoto(uri: string, shape: number[], quality: number): Promise<string>;
   makeupPhoto(uri: string, makeup: number[], quality: number): Promise<string>;
   smoothPhoto(uri: string, strength: number, quality: number): Promise<string>;
@@ -114,7 +123,8 @@ type NativeModule = {
   addListener(event: 'onObs', listener: (e: ObsState | { command: string }) => void): { remove(): void };
   videoAbilities(): VideoAbilities;
   addListener(event: 'onMicrophones', listener: (e: { list: string[] }) => void): { remove(): void };
-  addListener(event: 'onSlowMotion' | 'onJoin' | 'onEditExport' | 'onHandoff', listener: (e: { percent: number }) => void): { remove(): void };
+  addListener(event: 'onSlowMotion' | 'onJoin' | 'onEditExport' | 'onHandoff' | 'onUpdate', listener: (e: { percent: number }) => void): { remove(): void };
+  addListener(event: 'onUpdateInstall', listener: (e: UpdateInstall) => void): { remove(): void };
 };
 
 export type LookViewRef = {
@@ -135,13 +145,27 @@ export type LookViewRef = {
 
 const native = requireNativeModule<NativeModule>('CameraLooks');
 
+let working = 0;
+/** The phone still works on something for this app, such as an export, or a page to pick files is open. */
+export const isWorking = () => working > 0;
+
 /**
  * A native function of this module. An app built before the function existed would otherwise crash on start,
  * so a missing one turns into a clear error only when it is used.
  */
 function bind<K extends keyof NativeModule>(name: K): NativeModule[K] {
   const fn = native[name] as unknown as ((...args: unknown[]) => unknown) | undefined;
-  if (typeof fn === 'function') return fn.bind(native) as NativeModule[K];
+  if (typeof fn === 'function') {
+    return ((...args: unknown[]) => {
+      const answer = fn.apply(native, args);
+      if (answer instanceof Promise) {
+        working++;
+        const end = () => void working--;
+        answer.then(end, end);
+      }
+      return answer;
+    }) as unknown as NativeModule[K];
+  }
   return (() => {
     throw new Error('This camera feature needs the newest app build. Reinstall the app.');
   }) as unknown as NativeModule[K];
@@ -525,6 +549,28 @@ export const computerLuts = bind('computerLuts');
 export const computerCancel = bind('computerCancel');
 /** How much of a project has gone to the computer, in percent. */
 export const onHandoff = (listener: (e: { percent: number }) => void) => native.addListener('onHandoff', listener);
+
+/** The user closed the install screen of Android, or Android said no. After a success the app restarts, so that is never told. */
+export type UpdateInstall = { state: 'stopped' | 'failed'; message: string };
+/** The version of the installed app. `code` goes up with every release. */
+export const appVersion = bind('appVersion');
+/** The user lets this app install apps. Android asks for this once. */
+export const updateAllowed = bind('updateAllowed');
+/** Opens the page of the phone where the user can allow it. */
+export const updateAllow = bind('updateAllow');
+/** Downloads and checks a new version, and gives its file. It goes on when the app is closed; ask again to join it. Fails with "Cancelled" after updateCancel(). */
+export const updateDownload = bind('updateDownload');
+/** Hands a downloaded version to Android, which asks the user to confirm. */
+export const updateInstall = bind('updateInstall');
+/** The phone can install an update without asking. */
+export const updateQuiet = bind('updateQuiet');
+/** Call it when the app leaves the screen: installs a downloaded version after some minutes, unless the user comes back. */
+export const updateLater = bind('updateLater');
+/** Removes the files of an update that is over. */
+export const updateClean = bind('updateClean');
+export const updateCancel = bind('updateCancel');
+export const onUpdate = (listener: (e: { percent: number }) => void) => native.addListener('onUpdate', listener);
+export const onUpdateInstall = (listener: (e: UpdateInstall) => void) => native.addListener('onUpdateInstall', listener);
 export const editVoiceStart = bind('editVoiceStart');
 /** Ends the voice recording and gives its file, or null when it was too short or is not wanted. */
 export const editVoiceStop = bind('editVoiceStop');

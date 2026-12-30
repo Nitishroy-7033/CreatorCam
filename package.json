@@ -6,8 +6,9 @@
   "scripts": {
     "start": "expo start --dev-client",
     "android": "powershell -ExecutionPolicy Bypass -File scripts/android.ps1",
+    "release": "powershell -ExecutionPolicy Bypass -File scripts/release.ps1",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/studio-model.test.mjs"
+    "test": "node --test scripts/studio-model.test.mjs scripts/update-model.test.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

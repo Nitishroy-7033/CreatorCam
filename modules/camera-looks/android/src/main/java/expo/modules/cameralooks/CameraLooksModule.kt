@@ -243,7 +243,7 @@ class CameraLooksModule : Module() {
       AsyncFunction("seek") { view: EditPlayer, seconds: Double -> view.seek(seconds) }.runOnQueue(Queues.MAIN)
     }
 
-    Events("onSlowMotion", "onJoin", "onMicrophones", "onVolumeKey", "onTilt", "onRemoteMic", "onObs", "onEditExport", "onHandoff")
+    Events("onSlowMotion", "onJoin", "onMicrophones", "onVolumeKey", "onTilt", "onRemoteMic", "onObs", "onEditExport", "onHandoff", "onUpdate", "onUpdateInstall")
 
     // Another phone as the microphone. Its state changes arrive as onRemoteMic; the list of microphones changes with it.
     OnStartObserving("onRemoteMic") {
@@ -417,6 +417,23 @@ class CameraLooksModule : Module() {
     AsyncFunction("computerLuts") Coroutine { link: String, have: List<String> -> withContext(Dispatchers.IO) { Handoff.luts(context, link, have) } }
     Function("computerCancel") { Handoff.cancel() }
 
+    // A newer version of this app, from our own page.
+    Function("appVersion") { AppUpdate.version(context) }
+    Function("updateAllowed") { AppUpdate.allowed(context) }
+    AsyncFunction("updateAllow") { AppUpdate.askAllowed(appContext.currentActivity ?: throw LookFailedException("The app is not in front")) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("updateDownload") Coroutine { url: String, name: String, size: Double, sha: String, wifiOnly: Boolean ->
+      withContext(Dispatchers.IO) { AppUpdate.download(context, url, name, size.toLong(), sha, wifiOnly) { sendEvent("onUpdate", mapOf("percent" to it)) } }
+    }
+    Function("updateQuiet") { AppUpdate.canBeQuiet(context) }
+    Function("updateLater") { path: String -> AppUpdate.later(context, path) }
+    AsyncFunction("updateClean") Coroutine { -> withContext(Dispatchers.IO) { AppUpdate.clean(context) } }
+    OnActivityEntersForeground { appContext.reactContext?.let { AppUpdate.front(it, true) } }
+    OnActivityEntersBackground { appContext.reactContext?.let { AppUpdate.front(it, false) } }
+    AsyncFunction("updateInstall") Coroutine { path: String ->
+      withContext(Dispatchers.IO) { AppUpdate.install(context, path) { state, message -> sendEvent("onUpdateInstall", mapOf("state" to state, "message" to message)) } }
+    }
+    Function("updateCancel") { AppUpdate.cancel() }
+
     // The gallery page: the photos and videos of this app, and its photo editor.
     AsyncFunction("galleryList") Coroutine { -> withContext(Dispatchers.IO) { Gallery.list(context) } }
     AsyncFunction("galleryThumb") Coroutine { uri: String, changed: Double -> withContext(Dispatchers.IO) { Gallery.thumb(context, uri, changed.toLong()) } }
@@ -487,6 +504,7 @@ class CameraLooksModule : Module() {
 
     OnCreate {
       OpenCVLoader.initLocal()
+      appContext.reactContext?.let { AppUpdate.front(it, appContext.currentActivity != null) }
       appContext.reactContext?.let { RemoteMic.resume(it) } // the remembered phone can join again by itself
     }
 

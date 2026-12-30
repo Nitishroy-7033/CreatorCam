@@ -17,6 +17,8 @@ import { CameraSettingsProvider } from './src/features/settings/CameraSettings';
 import { CameraSessionProvider } from './src/features/settings/CameraSession';
 import { PermissionsScreen } from './src/features/permissions/PermissionsScreen';
 import type { ThemeMode } from './src/features/theme/ThemeScreen';
+import { UpdateDialog } from './src/features/update/components/UpdateDialog';
+import { updateOnStart } from './src/features/update/update';
 import { createTheme, SEED_COLORS } from './src/theme/createTheme';
 
 const ROUTES = [
@@ -51,6 +53,11 @@ export default function App() {
     askedOnStart.current = true;
     void permissions.requestAll();
   }, [splashDone, permissions.isLoading, permissions.hasUnasked, permissions.requestAll]);
+
+  useEffect(() => {
+    if (splashDone) void updateOnStart();
+  }, [splashDone]);
+  const [recording, setRecording] = useState(false);
 
   // Live: the phone stays on the camera, where the stream screen covers everything until Pause.
   const onAir = useOnAir();
@@ -87,6 +94,7 @@ export default function App() {
             isCamera ? (
             <CameraScreen
               permissions={permissions.byKey}
+              onRecording={setRecording}
               onOpenPermissions={() => setShowPermissions(true)}
               onOpenSettings={() => setIndex(1)}
               onOpenGallery={() => setIndex(2)}
@@ -118,6 +126,7 @@ export default function App() {
             />
           )
           )}
+          <UpdateDialog hold={recording || onAir || !splashDone} />
           {!splashDone && <LaunchSplash onDone={() => setSplashDone(true)} />}
         </View>
       </PaperProvider>

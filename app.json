@@ -3,7 +3,7 @@
     "name": "Creator Camera",
     "slug": "creator-camera",
     "scheme": "creatorcamera",
-    "version": "1.0.0",
+    "version": "1.1.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -49,6 +49,7 @@
     },
     "android": {
       "package": "com.creatorcamera.app",
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",

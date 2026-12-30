@@ -12,9 +12,15 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <!-- App updates from our own page. The user allows this once. -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <!-- Android 12 and newer: after the first time, an update of this app itself needs no question. -->
+  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
   <uses-feature android:name="android.hardware.location" android:required="false" />
   <uses-feature android:name="android.hardware.location.gps" android:required="false" />
   <application>
     <service android:name="expo.modules.cameralooks.RecordService" android:exported="false" android:foregroundServiceType="camera|microphone" />
+    <receiver android:name="expo.modules.cameralooks.UpdateReceiver" android:exported="false" />
+    <service android:name="expo.modules.cameralooks.UpdateJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
   </application>
 </manifest>
