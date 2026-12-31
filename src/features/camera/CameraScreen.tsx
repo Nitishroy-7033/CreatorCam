@@ -103,7 +103,7 @@ import { nameOf, type PickedShot, ShotBanner, ShotDone, ShotSheet } from './comp
 import { ShutterRow } from './components/ShutterRow';
 import { createZoomStore } from './components/zoomStore';
 import { holdOriginals, keepOriginal } from '../stream/originals';
-import { reportCamera, reportRecords, setCameraHandler, type StreamCommand, tellRecording, useObs, useOnAir } from '../stream/streamControl';
+import { reportCamera, reportRecords, setCameraHandler, startToComputer, type StreamCommand, tellRecording, useObs, useOnAir } from '../stream/streamControl';
 import { StreamLock } from '../stream/StreamLock';
 import { StreamLive } from '../stream/StreamLive';
 import { CurvedCorners } from './components/CurvedTop';
@@ -1976,7 +1976,13 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
                       setCode(null);
                       showToast('info', 'Connecting…');
                       connectComputer(code).then(
-                        (name) => showToast('success', `Connected with ${name}`, 'Send projects from the menu of a project in the Studio.'),
+                        (name) => {
+                          // Linked: the live picture goes to OneClick at once, so nobody has to find the switch in the settings.
+                          try {
+                            startToComputer(settings, code);
+                          } catch {}
+                          showToast('success', `Connected with ${name}`, 'Live in OneClick is on. Switch it off in Settings, Video.');
+                        },
                         (e) => showToast('error', 'Not connected', messageOf(e)),
                       );
                     }} />
