@@ -1,10 +1,10 @@
 {
-  "version": "1.1.6",
-  "code": 1001006,
-  "url": "https://github.com/Nitishroy-7033/CreatorCam/releases/download/v1.1.6/CreatorCamera-1.1.6.apk",
+  "version": "1.1.7",
+  "code": 1001007,
+  "url": "https://github.com/Nitishroy-7033/CreatorCam/releases/download/v1.1.7/CreatorCamera-1.1.7.apk",
   "size": 84243935,
-  "sha256": "37ec43de364286011396c1381c2dc2b71db07fe569a276351fbca2a97c5df051",
+  "sha256": "3b0d984798bf98b2bc4cb72cfa63d9302d2c4411808c33542b8a14508634cb36",
   "notes": [
-    "Small improvements"
+    "Show the camera preview in OneClick as soon as the phone is live"
   ]
 }
