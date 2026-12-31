@@ -2,6 +2,12 @@
 
 The app shows the lines of a new version in its update window. Keep them short, for users.
 
+## 1.1.4
+- The app shows only the modes and settings that your phone supports
+- New video size: 1440p (2K), for recording and for export
+- Photos can use the full megapixels of your camera, such as 50MP
+- The app no longer closes when you allow the camera for the first time
+
 ## 1.1.3
 - A small update that checks the new background updates
 
