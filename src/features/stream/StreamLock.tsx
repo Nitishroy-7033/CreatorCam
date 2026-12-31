@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ObsState } from '../../../modules/camera-looks/index';
 import { AnimatedIcon } from '../../components/AnimatedIcon';
 import { useOriginals } from './originals';
-import { setOnAir } from './streamControl';
+import { pauseHere } from './streamControl';
 
 const DIM_AFTER_MS = 20_000;
 
@@ -66,7 +66,7 @@ export function StreamLock({ obs, since, onStop }: { obs: ObsState; /** When the
           {waiting > 0 && <Text style={styles.sub}>{waiting === 1 ? '1 recording still goes' : `${waiting} recordings still go`} to OneClick</Text>}
           <Text style={styles.note}>The phone is locked while live. {since !== null ? 'It records in full quality and sends that to OneClick afterwards.' : obs.computer ? 'OneClick starts and stops the recording.' : 'Change looks, beauty and the camera from the laptop panel.'}</Text>
           {since === null ? (
-            <Pressable style={({ pressed }) => [styles.pause, pressed && { opacity: 0.8 }]} onPress={() => setOnAir(false)} accessibilityLabel="Pause the stream">
+            <Pressable style={({ pressed }) => [styles.pause, pressed && { opacity: 0.8 }]} onPress={pauseHere} accessibilityLabel="Pause the stream">
               <AnimatedIcon icon={Pause} size={20} color="#111" motion="pop" />
               <Text style={styles.pauseText}>Pause</Text>
             </Pressable>

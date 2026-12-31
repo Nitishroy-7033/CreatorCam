@@ -11,14 +11,64 @@ import { filesOf, type StudioProject } from './model/project';
 
 const STORAGE_KEY = 'oneclick-link-v1';
 
-/** The code of the computer that was scanned last, or null. */
+const LIST_KEY = 'oneclick-links-list-v1';
+
+/** The code of the computer that is used now (scanned or chosen last), or null. */
 export const savedComputer = () => AsyncStorage.getItem(STORAGE_KEY).catch(() => null);
+
+// Every computer that was linked, so the settings can show them, switch between them and remove them.
+let computers: string[] = [];
+const computerRuns = new Set<() => void>();
+const setComputers = (next: string[]) => {
+  computers = next;
+  computerRuns.forEach((run) => run());
+  void AsyncStorage.setItem(LIST_KEY, JSON.stringify(next)).catch(() => {});
+};
+// The list from the last start. The computer of the older single link comes in too.
+void (async () => {
+  try {
+    const kept = JSON.parse((await AsyncStorage.getItem(LIST_KEY)) ?? '[]');
+    const list = Array.isArray(kept) ? kept.filter((c): c is string => typeof c === 'string') : [];
+    const last = await savedComputer();
+    if (last && !list.includes(last)) list.push(last);
+    if (list.length) setComputers(list);
+  } catch {}
+})();
+
+/** The linked computers, as their codes. Show them with computerName. */
+export const useComputers = () =>
+  useSyncExternalStore(
+    (run) => {
+      computerRuns.add(run);
+      return () => computerRuns.delete(run);
+    },
+    () => computers,
+  );
 
 /** Tries a scanned code and keeps it when the computer answers. Gives the name of the computer. */
 export async function connectComputer(code: string): Promise<string> {
   await computerCheck(code);
   await AsyncStorage.setItem(STORAGE_KEY, code);
-  return computerName(code);
+  // The same computer scanned again replaces its old code.
+  const name = computerName(code);
+  setComputers([...computers.filter((c) => computerName(c) !== name), code]);
+  return name;
+}
+
+/** Makes this computer the one that gets the live picture and the projects. */
+export async function chooseComputer(code: string) {
+  await AsyncStorage.setItem(STORAGE_KEY, code);
+}
+
+/** Removes a linked computer. To link it again, scan its code again. */
+export async function forgetComputer(code: string) {
+  const rest = computers.filter((c) => c !== code);
+  setComputers(rest);
+  if ((await savedComputer()) === code) {
+    const next = rest[rest.length - 1];
+    if (next) await AsyncStorage.setItem(STORAGE_KEY, next);
+    else await AsyncStorage.removeItem(STORAGE_KEY);
+  }
 }
 
 export type HandoffJob =

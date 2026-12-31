@@ -33,6 +33,8 @@ export type StreamCommand = {
   sound?: boolean;
   /** Live (true) or paused (false). Live locks the phone on the stream screen. */
   onAir?: boolean;
+  /** OneClick only shows the picture: it flows, but the phone stays free. */
+  preview?: boolean;
   /** The page asks for the state again. */
   hello?: boolean;
   /** OneClick lets this camera go. */
@@ -65,18 +67,70 @@ let streaming = false;
 
 // Live or paused. Each stream starts paused; the laptop (or the phone's stream screen) turns it live.
 let onAir = false;
+// OneClick shows the picture before its recording starts. The picture flows, the phone is not locked.
+let preview = false;
+// Paused on the phone while OneClick wanted it live. Both apps can resume it.
+let held = false;
 const onAirWatchers = new Set<(v: boolean) => void>();
+const heldWatchers = new Set<(v: boolean) => void>();
+
+function applyPause() {
+  try {
+    obsPause(!(onAir || preview));
+  } catch {}
+}
+
+function setHeld(v: boolean) {
+  if (v === held) return;
+  held = v;
+  heldWatchers.forEach((w) => w(v));
+}
 
 export function setOnAir(next: boolean) {
   const v = next && streaming;
-  try {
-    obsPause(!v);
-  } catch {}
+  if (v) setHeld(false);
+  applyPause();
   if (v === onAir) return;
   onAir = v;
+  applyPause();
   onAirWatchers.forEach((w) => w(v));
-  settingsPart = { ...settingsPart, onAir: v };
+  settingsPart = { ...settingsPart, onAir: v, held };
   sendSoon();
+}
+
+/** OneClick wants only the picture, without the lock. */
+export function setPreview(next: boolean) {
+  preview = next && streaming;
+  applyPause();
+}
+
+/** Pause on the phone: it is free again, and OneClick sees that it can resume it. */
+export function pauseHere() {
+  const wasLive = onAir;
+  setOnAir(false);
+  if (wasLive) {
+    setHeld(true);
+    settingsPart = { ...settingsPart, onAir: false, held: true };
+    sendSoon();
+  }
+}
+
+/** Resume on the phone after a pause on the phone. */
+export function resumeHere() {
+  setOnAir(true);
+}
+
+/** True while the phone was paused here and OneClick still records or streams. */
+export function useHeld() {
+  const [v, setV] = useState(held);
+  useEffect(() => {
+    setV(held);
+    heldWatchers.add(setV);
+    return () => {
+      heldWatchers.delete(setV);
+    };
+  }, []);
+  return v;
 }
 
 /** True while the stream is live: the phone stays on the stream screen. */
@@ -165,7 +219,11 @@ export function useStreamSync() {
   streaming = on;
   // A stopped stream is never live; a new one starts paused.
   useEffect(() => {
-    if (!on) setOnAir(false);
+    if (!on) {
+      setOnAir(false);
+      setPreview(false);
+      setHeld(false);
+    }
   }, [on]);
 
   // Commands from the laptop.
@@ -187,6 +245,9 @@ export function useStreamSync() {
           if (c.fps === 30 || c.fps === 60) set('streamFps', c.fps);
           if (typeof c.sound === 'boolean') set('streamSound', c.sound);
           if (typeof c.mirror === 'boolean') set('mirrorFront', c.mirror);
+          if (typeof c.preview === 'boolean') setPreview(c.preview);
+          // OneClick ends its recording: nothing is paused any more.
+          if (c.onAir === false) setHeld(false);
           if (typeof c.onAir === 'boolean') setOnAir(c.onAir);
           if (c.hello) sendSoon();
           if (c.bye) return obsStop();
@@ -223,6 +284,7 @@ export function useStreamSync() {
       mirror: s.mirrorFront,
       fpsChoices: [30, ...(canSixty() ? [60] : [])],
       onAir,
+      held,
     };
     sendSoon();
   }, [s.streamQuality, s.streamFps, s.streamSound, s.mirrorFront, on]);

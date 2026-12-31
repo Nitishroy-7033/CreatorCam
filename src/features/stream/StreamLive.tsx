@@ -1,10 +1,11 @@
-import { Pause, Radio } from 'lucide-react-native';
+import { Eye, Play, Radio } from 'lucide-react-native';
 import { type MutableRefObject, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ObsState } from '../../../modules/camera-looks/index';
 import { AnimatedIcon } from '../../components/AnimatedIcon';
+import { resumeHere, useHeld } from './streamControl';
 
 const DIM_AFTER_MS = 20_000;
 
@@ -17,12 +18,13 @@ export function StreamLive({ obs, wake, keepOn, paused = false }: { obs: ObsStat
   const [dim, setDim] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const insets = useSafeAreaInsets();
+  const held = useHeld();
 
   useEffect(() => {
     const arm = () => {
       if (timer.current) clearTimeout(timer.current);
       setDim(false);
-      if (live && !keepOn) timer.current = setTimeout(() => setDim(true), DIM_AFTER_MS);
+      if (live && !keepOn && !paused) timer.current = setTimeout(() => setDim(true), DIM_AFTER_MS);
     };
     wake.current = arm;
     arm();
@@ -34,10 +36,18 @@ export function StreamLive({ obs, wake, keepOn, paused = false }: { obs: ObsStat
   if (!live) return null;
   return (
     <>
-      <View pointerEvents="none" style={[styles.pill, paused && styles.pillPaused, { top: insets.top + 64 }]}>
-        <AnimatedIcon icon={paused ? Pause : Radio} size={13} color="#FFF" motion={paused ? 'pop' : 'zap'} />
-        <Text style={styles.pillText}>{paused ? 'PAUSED' : 'LIVE'}{obs.viewers > 1 ? ` · ${obs.viewers}` : ''}</Text>
-      </View>
+      {held ? (
+        // Paused here while OneClick still records: one tap goes live again. OneClick can resume it too.
+        <Pressable style={({ pressed }) => [styles.pill, styles.pillPaused, { top: insets.top + 64 }, pressed && { opacity: 0.8 }]} onPress={resumeHere} accessibilityLabel="Resume the stream">
+          <AnimatedIcon icon={Play} size={13} color="#FFF" motion="pop" />
+          <Text style={styles.pillText}>PAUSED · RESUME</Text>
+        </Pressable>
+      ) : (
+        <View pointerEvents="none" style={[styles.pill, paused && styles.pillPaused, { top: insets.top + 64 }]}>
+          <AnimatedIcon icon={paused ? Eye : Radio} size={13} color="#FFF" motion={paused ? 'pop' : 'zap'} />
+          <Text style={styles.pillText}>{paused ? 'PREVIEW' : 'LIVE'}{obs.viewers > 1 ? ` · ${obs.viewers}` : ''}</Text>
+        </View>
+      )}
       {dim && (
         <Pressable style={styles.dim} onPress={() => wake.current()}>
           <Text style={styles.dimText}>Streaming · tap to wake</Text>

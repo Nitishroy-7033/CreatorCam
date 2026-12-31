@@ -1,12 +1,13 @@
-import { AudioLines, Clapperboard, FlipHorizontal, Gauge, KeyRound, Mic, MonitorPlay, RefreshCw, Timer } from 'lucide-react-native';
+import { AudioLines, Clapperboard, Laptop, Trash2, FlipHorizontal, Gauge, KeyRound, Mic, MonitorPlay, RefreshCw, Timer } from 'lucide-react-native';
 import type { ReactNode } from 'react';
-import { useState } from 'react';
-import { Alert, Pressable, Switch } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Alert, Pressable, Switch, View } from 'react-native';
 
 import { AnimatedIcon } from '../../../components/AnimatedIcon';
 
 import { copyText, obsNewCode } from '../../../../modules/camera-looks/index';
-import { savedComputer } from '../../studio/computer';
+import { chooseComputer, forgetComputer, savedComputer, useComputers } from '../../studio/computer';
+import { computerName } from '../../studio/model/handoff';
 import { startStream, startToComputer, stopStream, useObs } from '../../stream/streamControl';
 import { useOriginals } from '../../stream/originals';
 import { useCameraSettings } from '../CameraSettings';
@@ -71,6 +72,7 @@ export function StreamSection({ link }: { link: (key: 'streamQuality' | 'streamF
         }
         right={<Switch value={toComputer} onValueChange={flipComputer} trackColor={{ true: ACCENT }} />}
       />
+      <LinkedComputers live={toComputer} />
       <ToggleRow k="streamMicOnly" icon={Mic} title="Only as a Microphone" hint="OneClick gets the sound of this phone, without the picture. Switch Live in OneClick off and on after a change" />
       <RowShell
         icon={MonitorPlay}
@@ -100,6 +102,70 @@ export function StreamSection({ link }: { link: (key: 'streamQuality' | 'streamF
       {link('streamFps', Timer, 'Frame Rate')}
       <ToggleRow k="streamSound" icon={AudioLines} title="Send Sound" hint="The phone mic goes to OBS with the picture. The page reconnects for a moment" />
       <ToggleRow k="mirrorFront" icon={FlipHorizontal} title="Mirror Front Camera" hint="Same as the phone screen" last />
+    </>
+  );
+}
+
+/**
+ * Every computer this phone is linked with, and how many. The live picture goes to one at a time: its switch moves it
+ * there. Remove forgets a computer; to link it again, scan its code again.
+ */
+function LinkedComputers({ live }: { /** The picture goes to OneClick now. */ live: boolean }) {
+  const s = useCameraSettings();
+  const list = useComputers();
+  const [current, setCurrent] = useState<string | null>(null);
+  useEffect(() => {
+    void savedComputer().then(setCurrent);
+  }, [list, live]);
+  if (!list.length) return null;
+  const goLive = async (code: string, v: boolean) => {
+    try {
+      if (!v) {
+        if (code === current) stopStream();
+        return;
+      }
+      if (live) stopStream();
+      await chooseComputer(code);
+      setCurrent(code);
+      startToComputer(s, code);
+    } catch {}
+  };
+  const remove = (code: string) =>
+    Alert.alert(`Remove ${computerName(code)}?`, 'The phone stops sending to it. To connect again, scan its code in OneClick again.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          if (code === current && live) stopStream();
+          await forgetComputer(code);
+          setCurrent(await savedComputer());
+        },
+      },
+    ]);
+  const liveCount = live && current && list.includes(current) ? 1 : 0;
+  return (
+    <>
+      <RowShell icon={Laptop} title={`Linked Computers  ${list.length}`} hint={liveCount ? 'Live on 1 computer' : 'Not live on any computer'} />
+      {list.map((code) => {
+        const isLive = live && code === current;
+        return (
+          <RowShell
+            key={code}
+            icon={MonitorPlay}
+            title={computerName(code)}
+            hint={isLive ? 'Live now · switch off to stop' : 'Switch on to go live here'}
+            right={
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+                <Switch value={isLive} onValueChange={(v) => void goLive(code, v)} trackColor={{ true: ACCENT }} />
+                <Pressable onPress={() => remove(code)} hitSlop={12} accessibilityLabel={`Remove ${computerName(code)}`}>
+                  <Trash2 size={20} color="#FF453A" />
+                </Pressable>
+              </View>
+            }
+          />
+        );
+      })}
     </>
   );
 }
