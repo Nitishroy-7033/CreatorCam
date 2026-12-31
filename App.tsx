@@ -9,7 +9,7 @@ import { LaunchSplash } from './src/components/LaunchSplash';
 import { PaperIcon } from './src/components/PaperIcon';
 import { useAppPermissions } from './src/features/permissions/useAppPermissions';
 import { CameraScreen } from './src/features/camera/CameraScreen';
-import { StreamSync, useOnAir } from './src/features/stream/streamControl';
+import { StreamSync, useOnAir, usePreview } from './src/features/stream/streamControl';
 import { CameraSettingsScreen } from './src/features/settings/SettingsScreen';
 import { GalleryScreen } from './src/features/gallery/GalleryScreen';
 import { StudioScreen } from './src/features/studio/StudioScreen';
@@ -66,6 +66,12 @@ export default function App() {
     setIndex(0);
     setShowPermissions(false);
   }, [onAir]);
+  // The camera runs only on its own screen. So a new preview opens that screen once, for example after the switch in the
+  // settings. Nothing is locked: from there every other page can be opened again.
+  const preview = usePreview();
+  useEffect(() => {
+    if (preview) setIndex(0);
+  }, [preview]);
 
   const isDark = mode === 'system' ? systemScheme === 'dark' : mode === 'dark';
   const theme = useMemo(() => createTheme(seed, isDark), [seed, isDark]);

@@ -126,6 +126,15 @@ class CameraLooksModule : Module() {
   private lateinit var picker: AppContextActivityResultLauncher<String, String?>
   private lateinit var mediaPicker: AppContextActivityResultLauncher<String, String?>
 
+  /** While somebody sees the picture, the phone must not go to sleep: Android would close the camera, and the picture would stop. */
+  private fun keepLit() {
+    val on = StreamOut.state == "live" && !StreamOut.paused
+    val window = appContext.currentActivity?.window ?: return
+    window.decorView.post {
+      if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+  }
+
   private fun obsState() = mapOf(
     "state" to StreamOut.state,
     "link" to StreamOut.link,
@@ -259,7 +268,10 @@ class CameraLooksModule : Module() {
     OnStopObserving("onRemoteMic") { RemoteMic.onChange = null }
     // The camera picture live to a laptop (OBS Browser Source).
     OnStartObserving("onObs") {
-      StreamOut.onChange = { sendEvent("onObs", obsState()) }
+      StreamOut.onChange = {
+        sendEvent("onObs", obsState())
+        keepLit()
+      }
       StreamOut.onCommand = { text -> sendEvent("onObs", mapOf("command" to text)) }
     }
     OnStopObserving("onObs") {
@@ -277,7 +289,10 @@ class CameraLooksModule : Module() {
     Function("obsQuality") { long: Int, short: Int, fps: Int -> StreamOut.quality(long, short, fps) }
     Function("obsReport") { json: String -> StreamOut.report(json) }
     Function("obsTurned") { degrees: Int -> StreamOut.turned(degrees) }
-    Function("obsPause") { on: Boolean -> StreamOut.pause(on) }
+    Function("obsPause") { on: Boolean ->
+      StreamOut.pause(on)
+      keepLit()
+    }
     Function("obsNewCode") { StreamOut.newCode(context) }
     Function("remoteMicStart") { name: String, stereo: Boolean, copy: Boolean -> RemoteMic.start(context, name, stereo, copy) }
     Function("remoteMicStop") { RemoteMic.stop() }

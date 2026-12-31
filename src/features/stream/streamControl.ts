@@ -73,6 +73,7 @@ let preview = false;
 let held = false;
 const onAirWatchers = new Set<(v: boolean) => void>();
 const heldWatchers = new Set<(v: boolean) => void>();
+const previewWatchers = new Set<(v: boolean) => void>();
 
 function applyPause() {
   try {
@@ -100,8 +101,23 @@ export function setOnAir(next: boolean) {
 
 /** OneClick wants only the picture, without the lock. */
 export function setPreview(next: boolean) {
-  preview = next && streaming;
+  const changed = next !== preview;
+  preview = next;
   applyPause();
+  if (changed) previewWatchers.forEach((w) => w(next));
+}
+
+/** True while OneClick shows the picture of this phone, from the start of the connection until the stream ends. */
+export function usePreview() {
+  const [v, setV] = useState(preview);
+  useEffect(() => {
+    setV(preview);
+    previewWatchers.add(setV);
+    return () => {
+      previewWatchers.delete(setV);
+    };
+  }, []);
+  return v;
 }
 
 /** Pause on the phone: it is free again, and OneClick sees that it can resume it. */
