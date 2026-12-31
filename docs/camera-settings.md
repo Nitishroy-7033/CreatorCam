@@ -213,7 +213,7 @@ The crash record of the LAVA LXX529 showed it: 2026-12-31 02:19:31, 9 seconds af
 ## Checks
 
 Run on the computer on 2026-12-31. On that day the work on the full-size photo (see "Photo size and file") came into the same tree.
-The first four results are from the tree with both pieces of work in it:
+All results are from the tree with both pieces of work in it:
 
 | Check | Result |
 |---|---|
@@ -221,15 +221,17 @@ The first four results are from the tree with both pieces of work in it:
 | JavaScript tests (`npm test`) | 43 tests, 43 passed. 40 are from before the full-size photo work, 3 came with it. |
 | Unit tests of the native module (`:camera-looks:testDebugUnitTest`) | 13 groups, 71 tests, 0 failed, 1 skipped. 68 are from before the full-size photo work, 3 came with it. |
 | Full release build for `arm64-v8a` with R8 (`:app:assembleRelease`) | Built at 12:20, as a test copy with its own package name. 3344 modules in the JavaScript bundle. |
-| Android lint (`:camera-looks:lintDebug`) | 38 errors, 148 warnings. None is on a line that the phone support work added. Lint ran before the full-size photo work and did not run again. See the table below. |
+| Release file of version 1.1.4 (`npm run release`) | Built and signed at 13:42. It carries version 1.1.4, code 6 and the release key. Its JavaScript bundle is the same as in the test copy (the same SHA-256). The native code was compiled again. |
+| Android lint (`:camera-looks:lintDebug`) | 38 errors, 149 warnings. Lint ran again at 14:17 on the code of version 1.1.4. The 38 errors are the same as before the full-size photo work. The one new warning is a style note in `HdPhoto.kt`. None of the errors is on a line that the phone support work added. See the table below. |
 
-After the release build, one line came into `HdPhoto.kt`: the check for Android 9 in `find`. The unit tests ran again with that line at 12:25, with the same result.
+After the test copy was built, one line came into `HdPhoto.kt`: the check for Android 9 in `find`. The unit tests ran again with that line at 12:25, with the same result. The release file of version 1.1.4 has that line.
 
 `npm test` now also runs `scripts/hook-order.test.mjs`. See "First start of a new install".
 
 ### On a phone
 
 **Nothing in this list with "New" was confirmed on a real phone when this list was written.**
+The release file of version 1.1.4 was built on 2026-12-31 before a phone test of these points.
 A LAVA LXX529 was connected on 2026-12-31. A test copy of this tree (`com.creatorcamera.app.mptest`, version 1.1.3-mptest) was installed on it at 12:21 for the test of the full-size photo. At 12:23 it was open and it waited for the camera permission.
 Only the lists of Android were read from it: the cameras (`dumpsys media.camera`), the encoders (`dumpsys media.player`), the system features and the crash records.
 
@@ -266,7 +268,7 @@ Lint cannot see a check that is in a different function. Each place in the main 
 | Place | Needs | Why an older phone is safe |
 |---|---|---|
 | `EditFonts.kt:24` (`Typeface.Builder`) | Android 8 | It is inside `runCatching`. An older phone uses the font of the system. |
-| `HdPhoto.kt`, 4 places in `take` (the line numbers changed after the lint run) | Android 9 or 10 | `HdPhoto.find` gives nothing below Android 9, so `take` does not run there. The key by name in `take` needs Android 10, and it is inside `runCatching`. |
+| `HdPhoto.kt:250`, `:305`, `:319` and `:341`, all in `take` | Android 10 for line 250, Android 9 for the others | `HdPhoto.find` gives nothing below Android 9, so `take` does not run there. The key by name in `take` needs Android 10, and it is inside `runCatching`. |
 | `Tuning.kt:72` | Android 10 | It is inside `runCatching`. |
 | `Tuning.kt:88` | Android 10 | It runs only after line 72 found the MediaTek key. |
 | `VolumeKeys.kt:33` | Android 8 | Android calls this function only from version 8 on. |
