@@ -1,6 +1,7 @@
 # Release notes
 
 The app shows the lines of a new version in its update window. Keep them short, for users.
+Every push to main makes a new version. If it has no lines here, GitHub takes them from the `feat:` and `fix:` commits.
 
 ## 1.1.4
 - The app shows only the modes and settings that your phone supports

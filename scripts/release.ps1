@@ -1,4 +1,5 @@
-# Builds the signed release app into the release folder. Raise expo.version and expo.android.versionCode in app.json first.
+# Builds the signed release app into the release folder, to try it on this PC. GitHub makes the real releases
+# (.github/workflows/release.yml) with higher version codes, so a phone with one of those refuses this file.
 $ErrorActionPreference = 'Stop'
 if (-not $env:JAVA_HOME) { $env:JAVA_HOME = 'E:\dev\jdk-17' }
 if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = 'E:\dev\android-sdk' }

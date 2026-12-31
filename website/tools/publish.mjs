@@ -1,7 +1,7 @@
 /**
- * Tells the website and the installed apps about a new version. First make its release by hand on GitHub: tag v<version>,
- * with the APK as release/CreatorCamera-<version>.apk. This checks that release, then builds the page and pushes it to
- * the gh-pages branch, which GitHub Pages shows.
+ * Tells the website and the installed apps about a new version. Its release has to be on GitHub first: tag v<version>,
+ * with the APK as CreatorCamera-<version>.apk. This checks that release, then builds the page and pushes it to
+ * the gh-pages branch, which GitHub Pages shows. .github/workflows/release.yml does all of this for every push to main.
  *   npm run publish:github -- path/to/app.apk          build and push
  *   npm run publish:github -- path/to/app.apk --dry    build only, into dist
  * Next to the page goes version.json, which the app reads to find its updates.

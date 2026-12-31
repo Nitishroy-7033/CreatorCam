@@ -8,7 +8,7 @@
     "android": "powershell -ExecutionPolicy Bypass -File scripts/android.ps1",
     "release": "powershell -ExecutionPolicy Bypass -File scripts/release.ps1",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/studio-model.test.mjs scripts/update-model.test.mjs scripts/phone-fit.test.mjs scripts/hook-order.test.mjs scripts/photo-sizes.test.mjs"
+    "test": "node --test scripts/studio-model.test.mjs scripts/update-model.test.mjs scripts/next-version.test.mjs scripts/phone-fit.test.mjs scripts/hook-order.test.mjs scripts/photo-sizes.test.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
