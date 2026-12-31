@@ -263,8 +263,8 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
   /** The newest picture, for a clip that is made steady on the computer. Null when nothing is known about it. */
   private var shot: Shot? = null
 
-  /** What the lens and the sensor of a camera are like. */
-  private class Lens(val focal: Double, val shape: Double, val width: Int)
+  /** What the lens and the sensor of a camera are like. `wide` is its widest zoom: 1, or less with an ultra-wide lens. */
+  private class Lens(val focal: Double, val shape: Double, val width: Int, val wide: Double)
   @Volatile private var lens: Lens? = null
   @Volatile private var exposure = 0L
   @Volatile private var skew = 0L
@@ -276,9 +276,11 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     val focal = (camera(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) as? FloatArray)?.firstOrNull()
     val chip = camera(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) as? android.util.SizeF
     val area = camera(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) as? android.graphics.Rect
+    // Android 11 and newer say how far below 1x the camera goes. There its ultra-wide lens is seen whole.
+    val wide = if (Build.VERSION.SDK_INT >= 30) (camera(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) as? android.util.Range<*>)?.lower as? Float else null
     zoom = 1.0
     lens = if (focal == null || chip == null || area == null) null
-      else Lens(focal.toDouble() / chip.width, area.height().toDouble() / area.width(), area.width())
+      else Lens(focal.toDouble() / chip.width, area.height().toDouble() / area.width(), area.width(), (wide ?: 1f).toDouble().coerceIn(0.3, 1.0))
   }
 
   /** Call this with every result of the first camera. */
@@ -288,7 +290,10 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     result.get(CaptureResult.SENSOR_SENSITIVITY)?.let { iso = it * (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100 }
     val part = result.get(CaptureResult.SCALER_CROP_REGION)?.width() ?: return
     val ratio = if (Build.VERSION.SDK_INT >= 30) result.get(CaptureResult.CONTROL_ZOOM_RATIO) ?: 1f else 1f
-    zoom = maxOf(1.0, ratio.toDouble() * (lens?.width ?: part) / part)
+    val seen = ratio.toDouble() * (lens?.width ?: part) / part
+    // Below 1 only when the camera itself says so: then it looks through its ultra-wide lens, and a turn of the
+    // phone moves the picture less. A cut that is a little larger than the sensor must not count as that.
+    zoom = if (ratio < 0.99f) seen.coerceIn(0.3, 1.0) else maxOf(1.0, seen)
   }
 
   private val gyroscope = object : SensorEventListener {
@@ -328,8 +333,10 @@ class VideoEngine(private val app: Context) : Preview.SurfaceProvider {
     handler.removeCallbacks(restGyro)
     handler.postDelayed(restGyro, 2000)
     val short = from.size.height.toDouble() / from.size.width
-    // Video uses only the middle lines of the sensor, and fewer when zoomed in.
-    val part = minOf(1.0, short / lens.shape) / zoom
+    // Video uses only the middle lines of the sensor, and fewer when zoomed in. Below 1x the sensor is the one of
+    // the ultra-wide lens, and that one is seen whole at the widest zoom.
+    val whole = if (zoom < 1.0) lens.wide else 1.0
+    val part = minOf(1.0, short / lens.shape) * minOf(1.0, whole / zoom)
     val turn = from.turn
     val now = Shot(
       time + shift, exposure, (skew * part).toLong(), (skew * (1 - part) / 2).toLong(), lens.focal * zoom, short, from.front,

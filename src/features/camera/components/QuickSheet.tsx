@@ -83,6 +83,7 @@ export function QuickSheet(p: Props) {
   return (
     <Sheet visible={p.visible} title="Quick Settings" onClose={p.onClose}>
       <View style={styles.moreGrid}>
+        {flashOptions(!!p.front).length > 1 && (
         <QuickTile
           icon={p.flash === 'off' ? ZapOff : Zap}
           name="Flash"
@@ -91,6 +92,7 @@ export function QuickSheet(p: Props) {
           motion="zap"
           onPress={() => p.onFlash(nextOf(flashOptions(!!p.front).map((o) => o.mode), p.flash))}
         />
+        )}
         <QuickTile icon={Timer} name="Timer" value={p.timer ? `${p.timer}s` : 'Off'} on={p.timer > 0} motion="wiggle" onPress={() => p.onTimer(nextOf(TIMERS, p.timer))} />
         <QuickTile
           icon={Thermometer}

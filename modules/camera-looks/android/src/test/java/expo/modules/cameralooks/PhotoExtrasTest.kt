@@ -12,6 +12,7 @@ class PhotoExtrasTest {
     assertEquals(true, HdPhoto.worthIt(dark = false, zoom = 1f, torch = false, locked = false))
     assertEquals(true, HdPhoto.worthIt(dark = false, zoom = 2f, torch = false, locked = false))
     assertEquals(false, HdPhoto.worthIt(dark = false, zoom = 3f, torch = false, locked = false))
+    assertEquals(false, HdPhoto.worthIt(dark = false, zoom = 0.6f, torch = false, locked = false))
     assertEquals(false, HdPhoto.worthIt(dark = true, zoom = 1f, torch = false, locked = false))
     assertEquals(false, HdPhoto.worthIt(dark = false, zoom = 1f, torch = true, locked = false))
     assertEquals(false, HdPhoto.worthIt(dark = false, zoom = 1f, torch = false, locked = true))

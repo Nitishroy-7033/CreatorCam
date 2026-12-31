@@ -22,7 +22,8 @@ class ZoomGlide(private val camera: () -> View?) : Choreographer.FrameCallback {
 
   /** A larger `seconds` is slower and softer. */
   fun moveTo(level: Float, seconds: Float) {
-    target = ln(level.toDouble().coerceAtLeast(1.0))
+    // Below 1 is the ultra-wide lens, on a phone that has one. The camera itself keeps the zoom inside what it can do.
+    target = ln(level.toDouble().coerceAtLeast(0.1))
     softness = seconds.toDouble().coerceAtLeast(0.02)
     if (lastFrame == 0L) {
       lastFrame = System.nanoTime()

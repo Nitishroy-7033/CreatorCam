@@ -38,6 +38,7 @@ export function AiBeautyPanel({
   onCompare,
   filterOn,
   onFilters,
+  photos,
 }: {
   beauty: Beauty;
   makeup: Makeup;
@@ -52,6 +53,8 @@ export function AiBeautyPanel({
   onCompare: () => void;
   filterOn: boolean;
   onFilters: () => void;
+  /** False when this phone can show the beauty live only in video. Then there is nothing to switch. */
+  photos: boolean;
 }) {
   const [tab, setTab] = useState<Tab>('Skin');
   const [taps, setTaps] = useState<Record<string, number>>({});
@@ -220,6 +223,7 @@ export function AiBeautyPanel({
         </Pressable>
 
         {/* Photo or video. The camera restarts for the other one, so not while a clip runs. */}
+        {photos && (
         <View style={[styles.switch, recording && styles.dim]}>
           {[false, true].map((v) => {
             const on = video === v;
@@ -242,6 +246,7 @@ export function AiBeautyPanel({
             );
           })}
         </View>
+        )}
 
         <Pressable
           hitSlop={10}

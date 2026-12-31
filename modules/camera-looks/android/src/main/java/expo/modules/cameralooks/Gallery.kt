@@ -12,6 +12,7 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
@@ -25,9 +26,12 @@ import java.util.UUID
  */
 object Gallery {
   private const val ALBUM = "Creator Camera"
+  /** Android keeps a list of the files of each app from version 10 on. This page reads that list. */
+  private const val TOO_OLD = "The gallery of the app needs Android 10 or newer"
 
   /** Every item, newest first. `turned` photos are already given in their upright size. */
   fun list(context: Context): List<Map<String, Any?>> {
+    if (Build.VERSION.SDK_INT < 29) throw LookFailedException(TOO_OLD)
     val items = mutableListOf<Map<String, Any?>>()
     read(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, items)
     read(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, items)
@@ -71,8 +75,21 @@ object Gallery {
     }
   }
 
+  /**
+   * Opens the gallery app of the phone, where the shots of this app also are. For Android 9 and older, which cannot
+   * give the list of [list]. Says whether an app opened.
+   */
+  fun openPhoneGallery(activity: Activity): Boolean {
+    val ways = listOf(
+      Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY),
+      Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI), // older gallery apps answer to this
+    )
+    return ways.any { way -> runCatching { activity.startActivity(way.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }
+  }
+
   /** A small picture of an item, kept in the cache. `changed` is part of the name, so an edited item gets a new one. */
   fun thumb(context: Context, uri: String, changed: Long): String {
+    if (Build.VERSION.SDK_INT < 29) throw LookFailedException(TOO_OLD)
     val parsed = Uri.parse(uri)
     val file = File(context.cacheDir, "gallery/${parsed.pathSegments.joinToString("-")}-$changed.jpg")
     if (file.exists()) return Uri.fromFile(file).toString()

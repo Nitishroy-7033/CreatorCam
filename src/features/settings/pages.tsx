@@ -52,11 +52,13 @@ import {
   TOP_BUTTONS,
   TOP_SLOTS,
   useCameraSettings,
-  VIDEO_BITRATES,
   VIDEO_FORMATS,
   VIDEO_QUALITY,
-  VIDEO_RESOLUTIONS,
+  phoneVideoRates,
+  phoneVideoSizes,
 } from './CameraSettings';
+import { phone } from './phone';
+import { modeWorks } from './phoneFit';
 import { AUTO_MIC, micInfo, phoneVideo, useMicrophones } from './useMicrophones';
 import { MicPreview } from './components/MicLevels';
 import { REMOTE_MIC, RemoteMicSection, useRemoteMic } from './components/RemoteMicSection';
@@ -286,7 +288,7 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
     },
     photoResolution: {
       title: 'Photo Resolution',
-      description: 'More megapixels keep more detail for cropping, but make bigger files. In the dark, with HDR, the torch or a focus lock, or zoomed past 2×, 50MP is saved at the normal size, which looks better or keeps your settings. Only sizes this phone supports are shown.',
+      description: 'More megapixels keep more detail for cropping, but make bigger files. In the dark, with HDR, the torch or a focus lock, or zoomed past 2×, the full size is saved at the normal size, which looks better or keeps your settings. Only sizes this phone supports are shown.',
       choices: photoSizes.map((p) => ({
         value: p.label,
         label: p.label,
@@ -308,7 +310,7 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
     videoResolution: {
       title: 'Video Resolution',
       description: 'Bigger videos look sharper on large screens and take more space.',
-      choices: VIDEO_RESOLUTIONS.map((v) => ({ value: v, label: v, preview: <BigText text={v} color={v === '4K' ? ACCENT : '#FFF'} /> })),
+      choices: phoneVideoSizes().map((v) => ({ value: v, label: v, preview: <BigText text={v} color={v === '4K' ? ACCENT : '#FFF'} /> })),
       value: s.videoResolution,
       valueLabel: s.videoResolution,
       onPick: (v) => s.set('videoResolution', v),
@@ -316,7 +318,7 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
     photoFormat: {
       title: 'Photo Format',
       description: 'How photos are saved in your gallery. The filter and the ratio are added first, so both formats look the same.',
-      choices: PHOTO_FORMATS.map((f) => ({ value: f, label: f, hint: PHOTO_FORMAT_INFO[f], preview: <BigText text={f} color={f === s.photoFormat ? ACCENT : '#FFF'} /> })),
+      choices: PHOTO_FORMATS.filter((f) => f !== 'HEIC' || phone().heic).map((f) => ({ value: f, label: f, hint: PHOTO_FORMAT_INFO[f], preview: <BigText text={f} color={f === s.photoFormat ? ACCENT : '#FFF'} /> })),
       value: s.photoFormat,
       valueLabel: s.photoFormat,
       onPick: (v) => s.set('photoFormat', v),
@@ -409,7 +411,7 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
     videoBitrate: {
       title: 'Bitrate',
       description: 'A fixed amount of data per second of video. Auto uses Video Quality. Higher keeps more detail in fast motion but makes bigger files. If the phone cannot record this much, it uses its most.',
-      choices: VIDEO_BITRATES.map((b) => ({
+      choices: phoneVideoRates().map((b) => ({
         value: b,
         label: b === 'Auto' ? 'Auto' : `${b} Mbps`,
         hint: b === 'Auto' ? 'From Video Quality' : `About ${Math.round((Number(b) * 60) / 8)} MB a minute`,
@@ -440,7 +442,7 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
     videoFormat: {
       title: 'File Format',
       description: 'How videos are packed. Used in Video, Vlog, Video Portrait and Image Background. If the phone cannot make the chosen one, it uses the other.',
-      choices: VIDEO_FORMATS.map((f) => ({ value: f, label: f, hint: FORMAT_INFO[f], preview: <BigText text={f} color={f === s.videoFormat ? ACCENT : '#FFF'} /> })),
+      choices: VIDEO_FORMATS.filter((f) => f !== 'H.265' || phone().hevc).map((f) => ({ value: f, label: f, hint: FORMAT_INFO[f], preview: <BigText text={f} color={f === s.videoFormat ? ACCENT : '#FFF'} /> })),
       value: s.videoFormat,
       valueLabel: s.videoFormat,
       onPick: (v) => s.set('videoFormat', v),
@@ -533,7 +535,7 @@ export function useSettingPages({ themeMode, onThemeModeChange, seed, onSeedChan
     startMode: {
       title: 'Default Mode',
       description: 'The mode the camera opens in. Used when Remember Last Mode is off.',
-      choices: START_MODES.map((m) => {
+      choices: START_MODES.filter((m) => modeWorks(m, phone())).map((m) => {
         const mode = ALL_MODES.find((x) => x.name === m);
         return { value: m, label: m, preview: mode ? <IconPreview icon={mode.icon} filled={m === s.startMode} /> : <BigText text={m[0]} /> };
       }),

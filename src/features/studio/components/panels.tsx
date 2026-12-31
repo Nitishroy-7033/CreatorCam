@@ -6,6 +6,7 @@ import { Button, useTheme } from 'react-native-paper';
 import { editVoiceLevel, editVoiceStart, editVoiceStop, LookView } from '../../../../modules/camera-looks/index';
 import { AnimatedIcon } from '../../../components/AnimatedIcon';
 import { showToast } from '../../../components/Toast';
+import { phone } from '../../settings/phone';
 import { formatTime } from '../clock';
 import { fontFor } from '../fonts';
 import { ADJUST_CONTROLS, FILTER_NAMES, isLut, matrixFor, useLuts } from '../looks';
@@ -48,7 +49,9 @@ export function VolumePanel({ clip, onChange, onSettle, onDone }: ClipProps) {
 export function LookPanel({ clip, onChange, onSettle, onDone, onAll }: ClipProps & { onAll: () => void }) {
   const { colors } = useTheme();
   const luts = useLuts();
-  const looks = [...FILTER_NAMES.map((name) => ({ id: name, name })), ...luts.luts.map((l) => ({ id: l.path, name: l.name }))];
+  // A .cube look can be seen here only on Android 13 and newer. What cannot be seen is not offered.
+  const tables = phone().liveLooks;
+  const looks = [...FILTER_NAMES.map((name) => ({ id: name, name })), ...(tables ? luts.luts : []).map((l) => ({ id: l.path, name: l.name }))];
   return (
     <Panel title="Look" onDone={onDone} action={<Chip label="Use on all clips" on={false} onPress={onAll} />}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.wide} contentContainerStyle={styles.looks}>
@@ -67,6 +70,7 @@ export function LookPanel({ clip, onChange, onSettle, onDone, onAll }: ClipProps
             </Pressable>
           );
         })}
+        {tables && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Import a LUT"
@@ -83,6 +87,7 @@ export function LookPanel({ clip, onChange, onSettle, onDone, onAll }: ClipProps
           </View>
           <Text style={{ fontSize: 11.5, color: colors.onSurface }}>LUT</Text>
         </Pressable>
+        )}
       </ScrollView>
       {clip.look !== 'Original' && <Slider name="Strength" value={clip.lookAmount} min={0} max={1} format={percent} onChange={(lookAmount) => onChange({ lookAmount }, 'look')} onDone={onSettle} />}
     </Panel>

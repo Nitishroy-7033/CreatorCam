@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnimatedIcon } from '../../components/AnimatedIcon';
 import { showToast } from '../../components/Toast';
+import { phone } from '../settings/phone';
 import type { VlogFolder } from '../vlog/useVlog';
 import { formatTime } from './clock';
 import { useClipPicture } from './components/ClipPicture';
@@ -202,7 +203,8 @@ export function StudioHome({ folder: wanted, files, onFolderTaken, onBack, onOpe
               { icon: Pencil, name: 'Rename', run: (p: StudioProject) => setRenaming(p) },
               { icon: Copy, name: 'Duplicate', run: (p: StudioProject) => change(saveProject({ ...p, id: newId(), name: `${p.name} copy`, created: Date.now(), changed: Date.now() })) },
               { icon: MonitorUp, name: 'Send to OneClick', run: (p: StudioProject) => handOff(p, 'wifi') },
-              { icon: FileDown, name: 'Save as a file for OneClick', run: (p: StudioProject) => handOff(p, 'file') },
+              // A file outside of the app needs Android 10.
+              ...(phone().saveFiles ? [{ icon: FileDown, name: 'Save as a file for OneClick', run: (p: StudioProject) => handOff(p, 'file') }] : []),
               { icon: Trash2, name: 'Delete', run: (p: StudioProject) => setDeleting(p) },
             ].map((item) => (
               <Pressable

@@ -5,7 +5,7 @@ import { dropClip, editCancel, editExport, editSaveSound } from '../../../module
 import { RATIOS, type StudioProject } from './model/project';
 import { toPlan } from './toPlan';
 
-export type Quality = 720 | 1080 | 2160;
+export type Quality = 720 | 1080 | 1440 | 2160;
 export type Rate = 24 | 30 | 60;
 /** `rate` is the most pictures a second; clips with fewer keep their own. `level` is the detail, 1 is normal. */
 export type ExportChoice = { soundOnly: boolean; quality: Quality; rate: Rate; small: boolean; level: number; name: string };

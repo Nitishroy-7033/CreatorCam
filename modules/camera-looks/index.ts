@@ -12,7 +12,7 @@ export type VideoAbilities = {
   clean: boolean;
   /** The phone has a gyroscope, which stabilization needs. */
   steady: boolean;
-  /** Bits per second the phone maker uses, by the short side of the picture ("720", "1080", "2160"). */
+  /** Bits per second the phone maker uses, by the short side of the picture ("720", "1080", "1440", "2160"). */
   rates: Record<string, number>;
 };
 
@@ -56,6 +56,7 @@ type NativeModule = {
   galleryDelete(uris: string[]): Promise<number>;
   galleryDetails(uri: string): Promise<Record<string, string>>;
   galleryShare(uris: string[], video: boolean): Promise<void>;
+  galleryOfPhone(): Promise<boolean>;
   photoPreview(uri: string, recipe: string, side: number): Promise<string>;
   photoSave(uri: string, recipe: string, replace: boolean, quality: number): Promise<string>;
   photoForget(): void;
@@ -122,6 +123,7 @@ type NativeModule = {
   addListener(event: 'onRemoteMic', listener: (e: RemoteMicState) => void): { remove(): void };
   addListener(event: 'onObs', listener: (e: ObsState | { command: string }) => void): { remove(): void };
   videoAbilities(): VideoAbilities;
+  phoneSupport(): Record<string, unknown>;
   addListener(event: 'onMicrophones', listener: (e: { list: string[] }) => void): { remove(): void };
   addListener(event: 'onSlowMotion' | 'onJoin' | 'onEditExport' | 'onHandoff' | 'onUpdate', listener: (e: { percent: number }) => void): { remove(): void };
   addListener(event: 'onUpdateInstall', listener: (e: UpdateInstall) => void): { remove(): void };
@@ -216,7 +218,7 @@ export const cropPhoto = bind('cropPhoto');
 export const applyToVideo = bind('applyToVideo');
 
 export type StudioEvent =
-  | { kind: 'ready'; raw: boolean; stockBokeh?: boolean }
+  | { kind: 'ready'; raw: boolean; stockBokeh?: boolean; wide?: number }
   /** A hint stays on the picture until an empty one comes. A notice shows for a moment. */
   | { kind: 'error' | 'hint' | 'notice'; message: string }
   /** 0 to 1, while a night photo collects its frames. */
@@ -228,6 +230,8 @@ export type StudioEvent =
   | { kind: 'code'; text: string }
   /** The camera is ready for the next photo; the last one is still being finished. */
   | { kind: 'free' }
+  /** The phone did not give the full photo size it lists, so photoSizes() no longer has it. */
+  | { kind: 'sizes' }
   /** 64 counts of how many points have each brightness, dark to bright. Sent while the histogram is on. */
   | { kind: 'histogram'; bins: number[] }
   /** It ended by itself, for example because the panorama is as wide as it can be. Call stop(). */
@@ -255,7 +259,7 @@ export type StudioRef = {
 
 /** The modes with `liveLook` only. The colours, smoothing and face shape are recorded straight into the file. */
 export type VideoValues = {
-  /** The short side of the picture: 720, 1080 or 2160. */
+  /** The short side of the picture: 720, 1080, 1440 or 2160. */
   size: number;
   /** Bits per second, or 0 to use `quality`. */
   bitrate?: number;
@@ -364,6 +368,8 @@ export async function joinClips(uris: string[], onPercent: (percent: number) => 
 /** The connected microphones as keys: "phone", "wired", "usb:Name", "bluetooth:Name" or "remote" (another phone, while connected). */
 export const microphones = bind('microphones');
 export const videoAbilities = bind('videoAbilities');
+/** What the phone can do, as PhoneSupport.kt says it. Read it through phone() in the settings. */
+export const phoneSupport = bind('phoneSupport');
 /** Calls `changed` each time a microphone is plugged in or removed. Returns how to stop. */
 export function watchMicrophones(changed: (list: string[]) => void) {
   const listener = native.addListener('onMicrophones', (e) => changed(e.list));
@@ -602,6 +608,8 @@ export const galleryPart: (uri: string, part: number[], most: number) => Promise
 export const galleryDelete: (uris: string[]) => Promise<number> = bind('galleryDelete');
 export const galleryDetails: (uri: string) => Promise<Record<string, string>> = bind('galleryDetails');
 export const galleryShare: (uris: string[], video: boolean) => Promise<void> = bind('galleryShare');
+/** Opens the gallery app of the phone. For Android 9 and older, where the gallery of this app cannot run. False when no app opened. */
+export const galleryOfPhone: () => Promise<boolean> = bind('galleryOfPhone');
 /** The edited photo, small, as a file address. `recipe` is the JSON of PhotoRecipe (photoRecipe.ts). */
 export const photoPreview: (uri: string, recipe: string, side: number) => Promise<string> = bind('photoPreview');
 /** Saves the edited photo as a copy, or over the old one, and gives its address. */

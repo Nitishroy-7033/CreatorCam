@@ -13,6 +13,7 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
@@ -32,7 +33,7 @@ class ClipWriter(
   private val output: File,
   val width: Int,
   val height: Int,
-  /** The size the person picked (720, 1080 or 2160). It decides the bitrate; the picture itself can be cut. */
+  /** The size the person picked (720, 1080, 1440 or 2160). It decides the bitrate; the picture itself can be cut. */
   tier: Int,
   hevc: Boolean,
   /** 1 is the phone maker's own bitrate. */
@@ -80,9 +81,8 @@ class ClipWriter(
     private set
 
   init {
-    val format = videoFormat(width, height, tier, hevc, quality, fps, bitrate)
-    video = MediaCodec.createByCodecName(MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format)
-      ?: throw LookFailedException("This phone cannot record ${width}x$height video"))
+    val (format, encoder) = videoFormat(width, height, tier, hevc, quality, fps, bitrate)
+    video = MediaCodec.createByCodecName(encoder)
     try {
       video.setCallback(VideoOut(), Handler(helper.looper))
       video.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -606,32 +606,70 @@ class ClipWriter(
     private const val FRAME = 4 // bytes: two channels of 16 bits
     private const val CHUNK = 1024 * FRAME // one AAC piece
 
-    /** Bits of picture per second that the phone maker uses for this size (720, 1080 or 2160). */
+    /** Bits of picture per second that the phone maker uses for this size (720, 1080, 1440 or 2160). */
     fun makerRate(tier: Int): Int {
       val maker = when {
         tier >= 2160 -> CamcorderProfile.QUALITY_2160P
+        // Android has a name for 1440p from version 11 on. Before that the rate is worked out below.
+        tier >= 1440 -> if (Build.VERSION.SDK_INT >= 30) CamcorderProfile.QUALITY_QHD else null
         tier >= 1080 -> CamcorderProfile.QUALITY_1080P
         else -> CamcorderProfile.QUALITY_720P
       }
       @Suppress("DEPRECATION")
-      val profile = if (CamcorderProfile.hasProfile(maker)) CamcorderProfile.get(maker) else null
+      val profile = if (maker != null && CamcorderProfile.hasProfile(maker)) CamcorderProfile.get(maker) else null
       return profile?.videoBitRate ?: (tier * (tier * 16 / 9) * 8)
     }
 
-    /** The wanted kind where the phone can, else the other one. The bitrate starts from the phone maker's own. */
-    private fun videoFormat(width: Int, height: Int, tier: Int, hevc: Boolean, quality: Float, fps: Int, bitrate: Int): MediaFormat {
+    /**
+     * The format to record in and the encoder for it: the wanted kind where the phone can, else the other one.
+     * The bitrate starts from the phone maker's own. It throws when the phone has no encoder for this size.
+     */
+    private fun videoFormat(width: Int, height: Int, tier: Int, hevc: Boolean, quality: Float, fps: Int, bitrate: Int): Pair<MediaFormat, String> {
       val whole = tier * (tier * 16 / 9)
       // A cut picture has fewer points and needs less. Never below the full rate of a picture half the size.
       val share = (width.toFloat() * height / whole).coerceIn(0.5f, 1f)
-      // A rate the person picked is used as it is; the encoder lowers it if it is more than it can do.
       val rate = if (bitrate > 0) bitrate.coerceIn(1_000_000, 200_000_000) else (makerRate(tier) * quality * share).toInt()
-      val wanted = if (hevc) listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
-      else listOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC)
+      val (format, encoder) = encoderFor(width, height, tier, hevc, fps)
+        ?: throw LookFailedException("This phone cannot record ${width}x$height video")
+      // Android gives no encoder to a format that asks for more than the encoder's most. So the encoder is found
+      // first, and then the rate goes down to what that encoder can do: a high rate never stops a recording.
+      val fits = runCatching { rateRange(encoder, format.getString(MediaFormat.KEY_MIME)!!)?.clamp(rate) }.getOrNull() ?: rate
+      format.setInteger(MediaFormat.KEY_BIT_RATE, fits)
+      Log.i(TAG, "${format.getString(MediaFormat.KEY_MIME)} ${width}x$height at ${fits / 1_000_000} Mbit/s by $encoder")
+      return format to encoder
+    }
+
+    /** This phone can pack a video this high (720, 1080, 1440 or 2160) into a file. */
+    fun canRecord(tier: Int) = encoderFor(tier * 16 / 9, tier, tier, true, 30) != null
+
+    /** This phone can make H.265 files. */
+    fun hasHevc() =
+      MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, 1280, 720)) != null
+
+    /** The highest bitrate, in Mbit/s, that this phone takes for a video this high (720, 1080, 1440 or 2160). 0 when it does not say. */
+    fun mostRate(tier: Int) = listOf(true, false).maxOf { hevc ->
+      val (format, encoder) = encoderFor(tier * 16 / 9, tier, tier, hevc, 30) ?: return@maxOf 0
+      (rateRange(encoder, format.getString(MediaFormat.KEY_MIME)!!)?.upper ?: 0) / 1_000_000
+    }
+
+    /** The lowest and the highest bitrate of an encoder. */
+    private fun rateRange(encoder: String, mime: String) =
+      MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { it.name == encoder }?.getCapabilitiesForType(mime)?.videoCapabilities?.bitrateRange
+
+    /**
+     * A format without its bitrate, and the name of the encoder that takes it. Null when the phone has none for this size.
+     * The wanted kind comes first, then the other one. H.264 is asked for in its High form first, at the levels of
+     * [highLevels], and then as the phone likes it: small phones do not have the High form at every size.
+     * The last try leaves the kind of bitrate to the encoder, for an encoder that only knows a steady one.
+     */
+    private fun encoderFor(width: Int, height: Int, tier: Int, hevc: Boolean, fps: Int): Pair<MediaFormat, String>? {
+      val avc = MediaFormat.MIMETYPE_VIDEO_AVC
+      val wanted = if (hevc) listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, avc) else listOf(avc, MediaFormat.MIMETYPE_VIDEO_HEVC)
       val all = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-      val formats = wanted.map { mime ->
-        MediaFormat.createVideoFormat(mime, width, height).apply {
+      // `changing` asks for a bitrate that follows the picture (VBR). A level of null is the form the phone likes.
+      fun ask(mime: String, level: Int?, changing: Boolean): Pair<MediaFormat, String>? {
+        val format = MediaFormat.createVideoFormat(mime, width, height).apply {
           setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-          setInteger(MediaFormat.KEY_BIT_RATE, rate)
           setInteger(MediaFormat.KEY_FRAME_RATE, fps)
           setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
           setInteger(MediaFormat.KEY_PRIORITY, 0) // as it happens, not when there is time
@@ -639,17 +677,41 @@ class ClipWriter(
           setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
           setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
           setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-          setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+          if (changing) setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
           // Without this many phones use the oldest kind of H.264, which looks worse at the same size.
-          if (mime == MediaFormat.MIMETYPE_VIDEO_AVC) {
+          if (level != null) {
             setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
-            setInteger(MediaFormat.KEY_LEVEL, if (tier >= 2160) MediaCodecInfo.CodecProfileLevel.AVCLevel51 else MediaCodecInfo.CodecProfileLevel.AVCLevel42)
+            setInteger(MediaFormat.KEY_LEVEL, level)
+            // Android 8 and 9 let High store its pictures in another order than they were taken (B-frames), and their
+            // file writer has trouble with that. A delay of one picture leaves no room for another order.
+            if (Build.VERSION.SDK_INT >= 26 && Build.VERSION.SDK_INT < 29) setInteger(MediaFormat.KEY_LATENCY, 1)
           }
         }
+        return all.findEncoderForFormat(format)?.let { format to it }
       }
-      val chosen = formats.firstOrNull { all.findEncoderForFormat(it) != null } ?: formats.first()
-      Log.i(TAG, "${chosen.getString(MediaFormat.KEY_MIME)} ${width}x$height at ${rate / 1_000_000} Mbit/s")
-      return chosen
+      for (mime in wanted) for (level in if (mime == avc) highLevels(tier) + null else listOf(null)) ask(mime, level, true)?.let { return it }
+      // Android gives no encoder to a format that asks for a changing bitrate when the encoder only knows a steady one.
+      // A video with a steady bitrate is better than no video, so the last try does not ask.
+      for (mime in wanted) ask(mime, null, false)?.let { return it }
+      return null
+    }
+
+    /**
+     * The levels of H.264 High to ask for, the wanted one first. An encoder that stops at a lower level gets that level,
+     * which is still High and still enough for the size. None on Android 7: there High can come with its pictures in
+     * another order, and the file writer of Android 7 cannot store that.
+     */
+    internal fun highLevels(tier: Int, sdk: Int = Build.VERSION.SDK_INT): List<Int> = when {
+      sdk < 26 -> emptyList()
+      // Nothing below 5.1 can hold a 4K picture.
+      tier >= 2160 -> listOf(MediaCodecInfo.CodecProfileLevel.AVCLevel51)
+      // 1440p needs level 5 at the least.
+      tier >= 1440 -> listOf(MediaCodecInfo.CodecProfileLevel.AVCLevel51, MediaCodecInfo.CodecProfileLevel.AVCLevel5)
+      tier >= 1080 -> listOf(MediaCodecInfo.CodecProfileLevel.AVCLevel42, MediaCodecInfo.CodecProfileLevel.AVCLevel41, MediaCodecInfo.CodecProfileLevel.AVCLevel4)
+      else -> listOf(
+        MediaCodecInfo.CodecProfileLevel.AVCLevel42, MediaCodecInfo.CodecProfileLevel.AVCLevel41,
+        MediaCodecInfo.CodecProfileLevel.AVCLevel4, MediaCodecInfo.CodecProfileLevel.AVCLevel31,
+      )
     }
   }
 }

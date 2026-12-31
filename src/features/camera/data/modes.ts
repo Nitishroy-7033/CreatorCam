@@ -20,6 +20,8 @@ import {
 } from 'lucide-react-native';
 
 import type { IconMotion } from '../../../components/AnimatedIcon';
+import { phone } from '../../settings/phone';
+import { modeWorks } from '../../settings/phoneFit';
 
 export type CameraMode = {
   name: string;
@@ -79,9 +81,13 @@ export const DEFAULT_MODES: ModeLayout = {
   more: ['Vlog', 'Video Portrait', 'Image Background', 'Panorama', 'Slow Motion', 'Time Lapse', 'Documents', 'Scan', 'Macro', 'Light Trails', 'Dual Video'],
 };
 
-/** Makes a saved layout safe to use: unknown modes go, new ones join More, and the row is never empty. */
+/**
+ * Makes a saved layout safe to use: unknown modes and modes this phone cannot run go, new ones join More, and the row
+ * is never empty. The saved layout itself stays whole, so nothing is lost on a phone that can do more.
+ */
 export function cleanModes({ row, more }: ModeLayout): ModeLayout {
-  const known = (list: string[]) => list.filter((name, i) => findMode(name) && list.indexOf(name) === i);
+  const can = phone();
+  const known = (list: string[]) => list.filter((name, i) => findMode(name) && modeWorks(name, can) && list.indexOf(name) === i);
   const cleanRow = known(row);
   if (!cleanRow.length) cleanRow.push('Photo');
   const cleanMore = known([...more, ...ALL_MODES.map((m) => m.name)]).filter((name) => !cleanRow.includes(name));

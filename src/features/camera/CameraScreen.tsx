@@ -73,6 +73,7 @@ import {
   stampVideo,
   tagPlace,
   toHeic,
+  galleryOfPhone,
   gallerySwap,
   improvePhoto,
   muteMic,
@@ -107,12 +108,14 @@ import { StreamLock } from '../stream/StreamLock';
 import { StreamLive } from '../stream/StreamLive';
 import { CurvedCorners } from './components/CurvedTop';
 import type { PermissionItem, PermissionKey } from '../permissions/useAppPermissions';
-import { focusHex, GRID_STYLES, MIC_VOLUME, peakHex, STOP_AFTER, useCameraSettings, VIDEO_QUALITY, VIDEO_RESOLUTIONS } from '../settings/CameraSettings';
+import { focusHex, GRID_STYLES, MIC_VOLUME, peakHex, STOP_AFTER, phoneVideoSizes, useCameraSettings, VIDEO_QUALITY } from '../settings/CameraSettings';
+import { phone } from '../settings/phone';
+import { modeWorks, proKeys, sideOf, wideOf } from '../settings/phoneFit';
 import { makeupList, useMakeup } from './data/makeup';
 import { BEAUTY_CONTROLS, beautyMatrix, type BeautyKey, isBeautyOn, shapeAmounts, useBeauty } from './data/beauty';
 import { type Adjust, adjustMatrix, combine, FILTER_NAMES, NO_ADJUST } from './data/filters';
 import { AI_BEAUTY, cleanModes, findMode } from './data/modes';
-import { EFFECT_NAMES } from './data/effects';
+import { EFFECT_NAMES, needsShader } from './data/effects';
 import { useLuts } from './data/useLuts';
 import { usePhotoSizes, useShots } from '../settings/CameraSession';
 import { BackdropBar } from '../imageBackground/BackdropBar';
@@ -123,7 +126,7 @@ import { type Place, useBackdrop } from '../imageBackground/useBackdrop';
 import { useVlog } from '../vlog/useVlog';
 import { FolderChip, VlogLibrary } from '../vlog/VlogLibrary';
 import { matchPhotoSize, photoSizesFor } from './data/photoSizes';
-import { ACCENT, BUTTON_BG, CONTROLS_HEIGHT, EDGE_GRAB, FRAME_HEIGHT, GRID_LINES, HEIC_QUALITY, MODE_WIDTH, MORE, PRO, PRO_KEYS, PRO_NAMES, QUALITY, EDGE_SNAP, type FlashChoice, RATIO_ORDER, SHAPES, SIDE_ON, SPEEDS, textShadow, TOP_BAR_HEIGHT } from './constants';
+import { ACCENT, BUTTON_BG, CONTROLS_HEIGHT, EDGE_GRAB, FRAME_HEIGHT, GRID_LINES, HEIC_QUALITY, MODE_WIDTH, MORE, PRO, PRO_KEYS, PRO_NAMES, QUALITY, EDGE_SNAP, type FlashChoice, flashOptions, RATIO_ORDER, SHAPES, SIDE_ON, SPEEDS, textShadow, TOP_BAR_HEIGHT } from './constants';
 import { coverRect, messageOf, nextOf, previewFrame, shutterSeconds } from './utils';
 import { styles } from './CameraScreen.styles';
 import { Chip, CodeButton, QuickTile, RoundIcon, SideButton, spring } from './components/CameraButtons';
@@ -158,9 +161,12 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
   const settings = useCameraSettings();
   const { shots, addShot } = useShots();
 
-  const [facing, setFacing] = useState<CameraType>('back');
-  const [flash, setFlash] = useState<FlashChoice>(lastFlash);
-  lastFlash = flash;
+  // A tablet can have only a front camera. Then the camera starts there.
+  const [facing, setFacing] = useState<CameraType>(() => (!phone().back && phone().front ? 'front' : 'back'));
+  const [flashPick, setFlash] = useState<FlashChoice>(lastFlash);
+  lastFlash = flashPick;
+  // The choice stays for the camera that has the light. A camera without it uses none.
+  const flash: FlashChoice = flashOptions(facing === 'front').some((o) => o.mode === flashPick) ? flashPick : 'off';
   // Photos and videos each keep their own ratio.
   const [ratios, setRatios] = useState({ photo: '4:3', video: '16:9' });
   const [timer, setTimer] = useState(0);
@@ -222,6 +228,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
   const [proValues, setProValues] = useState<Record<string, string>>({ ISO: 'Auto', S: 'Auto', EV: '0.0', WB: 'Auto' });
   const [raw, setRaw] = useState(false);
   const [canRaw, setCanRaw] = useState(false);
+  const [wide, setWide] = useState(1); // the widest zoom of the camera that runs now, as it said when it started
   const [speeds, setSpeeds] = useState<Record<string, number>>({ 'Slow Motion': 4, 'Time Lapse': 30 });
   const [hint, setHint] = useState(''); // short advice over the picture, such as "Hold still"
   const [taking, setTaking] = useState(false); // a photo is being taken or finished
@@ -349,13 +356,16 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
 
   // AI Beauty is the Photo or the Video camera with its own panel, so everything below treats it as one of those.
   const isAi = picked === AI_BEAUTY;
-  const mode = onMorePage ? 'Photo' : isAi ? (aiVideo ? 'Video' : 'Photo') : picked;
+  // Before Android 13 a photo cannot show the beauty live, so AI Beauty is always the Video camera there.
+  const mode = onMorePage ? 'Photo' : isAi ? (aiVideo || !phone().liveLooks ? 'Video' : 'Photo') : picked;
   const compareNow = isAi ? compare : 0;
   const modeInfo = findMode(mode);
   const isVideo = modeInfo?.video ?? false;
   const isStudio = modeInfo?.studio ?? false;
   const isSession = modeInfo?.session ?? false;
   const liveLook = modeInfo?.liveLook ?? false;
+  // Skin, face shape, effects and .cube looks can be seen live here. What cannot be seen is not offered and not saved.
+  const fullLooks = liveLook || phone().liveLooks;
   const isPro = mode === 'Pro';
   const isVlog = mode === 'Vlog';
   const onAir = useOnAir();
@@ -397,13 +407,17 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
   const [rawSizes, setRawSizes] = useState('');
   const photoSizes = useMemo(() => photoSizesFor(rawSizes.split(','), isStudio ? '4:3' : streamRatio), [rawSizes, streamRatio, isStudio]); // both crop later
   const photoSize = matchPhotoSize(photoSizes, settings.photoResolution);
-  const videoResolutions = modeInfo?.max1080 ? VIDEO_RESOLUTIONS.filter((r) => r !== '4K') : VIDEO_RESOLUTIONS;
+  // Only what the camera in use gives and the phone can pack. A front camera often stops at 1080p.
+  const cameraSizes = phoneVideoSizes(facing === 'front');
+  const modeSizes = modeInfo?.max1080 ? cameraSizes.filter((r) => sideOf(r) <= 1080) : cameraSizes;
+  const videoResolutions = modeSizes.length ? modeSizes : cameraSizes;
   const videoResolution = videoResolutions.includes(settings.videoResolution) ? settings.videoResolution : videoResolutions[0];
   const resolution = isVideo ? videoResolution : (photoSize?.label ?? settings.photoResolution);
   const { setPhotoSizes } = usePhotoSizes();
   useEffect(() => setPhotoSizes(photoSizes), [photoSizes, setPhotoSizes]); // the Settings page lists these too
   // What the preview shows is what gets saved: the imported look or filter, then skin tone and brightness from Beauty.
-  const shownFilter = filterOpen ? (peek ?? filterDraft) : filter;
+  const looksFor = (name: string) => (fullLooks || !needsShader(name) ? name : 'Original');
+  const shownFilter = looksFor(filterOpen ? (peek ?? filterDraft) : filter);
   const lut = modeInfo?.noFilter ? null : (luts.find(shownFilter)?.path ?? null);
   const lutAmount = luts.amountOf(shownFilter) / 100;
   const look = useMemo(() => {
@@ -412,10 +426,10 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
     return steps.length ? combine(...steps) : null;
   }, [modeInfo?.noFilter, shownFilter, luts.amounts, adjust, beauty.values]); // eslint-disable-line react-hooks/exhaustive-deps
   // Some effects soften skin too; the stronger of the two counts.
-  const smooth = modeInfo?.noFilter ? 0 : Math.max(beauty.values.smooth / 100, luts.smoothOf(shownFilter));
+  const smooth = modeInfo?.noFilter || !fullLooks ? 0 : Math.max(beauty.values.smooth / 100, luts.smoothOf(shownFilter));
   /** Grain, frames, light and so on, drawn last. */
   const fx = useMemo(() => (modeInfo?.noFilter ? null : luts.fxOf(shownFilter)), [modeInfo?.noFilter, shownFilter, luts.amounts]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shape = useMemo(() => (modeInfo?.noFilter ? null : shapeAmounts(beauty.values)), [modeInfo?.noFilter, beauty.values]);
+  const shape = useMemo(() => (modeInfo?.noFilter || !fullLooks ? null : shapeAmounts(beauty.values)), [modeInfo?.noFilter, fullLooks, beauty.values]);
   // Makeup is a tool of AI Beauty only.
   const paint = useMemo(() => (isAi ? makeupList(makeup.values) : null), [isAi, makeup.values]);
   const controlsHeight = insets.bottom + CONTROLS_HEIGHT;
@@ -436,7 +450,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
   const canPause = isRecording && (liveLook || (camera.current?.getSupportedFeatures?.().toggleRecordingAsyncAvailable ?? false));
   const videoValues = useMemo(
     () => ({
-      size: videoResolution === '4K' ? 2160 : videoResolution === '720p' ? 720 : 1080,
+      size: sideOf(videoResolution),
       cut,
       hevc: settings.videoFormat === 'H.265',
       quality: VIDEO_QUALITY[settings.videoQuality] ?? 1,
@@ -474,14 +488,18 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
     screenLight(ringOn ? 1 : -1);
     return () => screenLight(-1);
   }, [ringOn]);
+  // ISO and shutter speed only for a camera that can set them by hand. The front camera often cannot.
+  const manual = facing === 'front' ? phone().manualFront : phone().manualBack;
+  // The dial of a key this camera does not have stays shut: ISO, after a turn to a front camera without it.
+  const shownKey = proKey !== null && proKeys(PRO_KEYS, manual).includes(proKey) ? proKey : null;
   const pro = useMemo(
     () => ({
-      iso: proValues.ISO === 'Auto' ? null : Number(proValues.ISO),
-      shutter: shutterSeconds(proValues.S),
+      iso: !manual || proValues.ISO === 'Auto' ? null : Number(proValues.ISO),
+      shutter: manual ? shutterSeconds(proValues.S) : null,
       ev: Number(proValues.EV),
       white: proValues.WB,
     }),
-    [proValues],
+    [proValues, manual],
   );
   const cameraAllowed = permissions.camera.status === 'granted';
   const canSave = permissions.gallery.status === 'granted';
@@ -517,15 +535,25 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
   const isPausedRef = useRef(isPaused);
   isPausedRef.current = isPaused;
   const blockedRef = useRef(false);
-  blockedRef.current = sheet !== null || filterOpen || beautyOpen || proKey !== null || whiteOpen || vlogOpen || shotsOpen || !!shotTake;
+  blockedRef.current = sheet !== null || filterOpen || beautyOpen || shownKey !== null || whiteOpen || vlogOpen || shotsOpen || !!shotTake;
   const topZoom = useMemo(() => Math.min(MAX_ZOOM, maxZoom(facing === 'front')), [facing]);
   const topZoomRef = useRef(topZoom);
   topZoomRef.current = hasZoom ? topZoom : 1;
+  // An ultra-wide lens lets the zoom go below 1x. Only the app's own camera says that it has one.
+  const lowZoom = isStudio && hasZoom ? wide : 1;
+  const lowZoomRef = useRef(lowZoom);
+  lowZoomRef.current = lowZoom;
   const takingRef = useRef(taking);
   takingRef.current = taking;
   const startingRef = useRef(false); // between the tap and the first moment of a clip
   /** Leaving now would lose what is being started or saved. */
   const staysHere = () => recordingRef.current || takingRef.current || startingRef.current;
+  // The gallery of the app needs Android 10. An older phone opens its own gallery app, where the shots also are.
+  const openGallery = () => {
+    if (phone().gallery) return onOpenGallery();
+    const missing = () => showToast('warning', 'No gallery app opened', 'Your photos and videos are in the gallery of the phone.');
+    galleryOfPhone().then((opened) => opened || missing(), missing);
+  };
   const pinch = useRef<{ distance: number; zoom: number } | null>(null);
 
   // Once saved settings are read, start with the user's default mode, timer, filter and ratio.
@@ -534,7 +562,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
     if (!settings.loaded || appliedDefaults.current) return;
     appliedDefaults.current = true;
     const start = settings.rememberLastMode ? settings.lastMode : settings.startMode;
-    if (findMode(start)) setPicked(start);
+    if (findMode(start) && modeWorks(start, phone())) setPicked(start);
     setTimer(settings.defaultTimer === 'Off' ? 0 : parseInt(settings.defaultTimer, 10));
     setFilter(lastFilter ?? settings.defaultFilter);
     setFilterDraft(lastFilter ?? settings.defaultFilter);
@@ -612,6 +640,12 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
     zoom.set(startZoom);
     setZoomOpen(false);
   }, [picked, facing, zoom, startZoom]);
+  // The camera on the other side says its own widest zoom when it starts. Until then there is no ultra-wide button.
+  useEffect(() => setWide(1), [facing]);
+  // The camera that started cannot go as wide as the zoom says, for example after a turn to the front camera.
+  useEffect(() => {
+    if (zoom.get() < lowZoom) zoom.set(lowZoom);
+  }, [zoom, lowZoom]);
 
   const touchDistance = (touches: readonly { pageX: number; pageY: number }[]) =>
     Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
@@ -651,7 +685,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
             pinch.current = { distance, zoom: zoom.get() };
             spring(modeX, -modeIndexRef.current * MODE_WIDTH).start(); // undo any half swipe
           }
-          const next = Math.round(clampZoom((pinch.current.zoom * distance) / pinch.current.distance, topZoomRef.current) * 100) / 100;
+          const next = Math.round(clampZoom((pinch.current.zoom * distance) / pinch.current.distance, topZoomRef.current, lowZoomRef.current) * 100) / 100;
           zoom.set(next, true);
           pinchTick(next);
           if (!zoomOpenRef.current) setZoomOpen(true); // once, not on every pinch move
@@ -810,6 +844,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
 
   const facingRef = useRef(facing);
   function flipCamera() {
+    if (!(phone().back && phone().front)) return; // one camera: nothing to turn to
     // In the video modes the camera can also turn while a clip starts, runs or is being saved.
     if (!liveLook && (isRecording || taking || startingRef.current)) return;
     const next = facingRef.current === 'back' ? 'front' : 'back';
@@ -1114,6 +1149,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
     if (event.kind === 'ready') {
       setCanRaw(event.raw);
       setStockBokeh(!!event.stockBokeh);
+      setWide(wideOf(event.wide));
       sendWhite();
       const { x, y, width: w } = backdrop.placeRef.current;
       studio.current?.placeBox(x, y, w).catch(() => {}); // an app built before this mode existed has no placeBox
@@ -1125,6 +1161,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
       takingRef.current = false;
       setTaking(false);
     }
+    else if (event.kind === 'sizes') setRawSizes(nativePhotoSizes(facing === 'front').join(','));
     else if (event.kind === 'histogram') pushHistogram(event.bins);
     else if (event.kind === 'hint') setHint(event.message);
     else if (event.kind === 'notice') showToast('warning', event.message);
@@ -1164,7 +1201,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
     }
     const now = zoom.get();
     const step = Math.max(0.1, now * 0.08); // the same feel at 1x and at 10x
-    zoom.set(Math.round(clampZoom(up ? now + step : now - step, topZoomRef.current) * 10) / 10, true);
+    zoom.set(Math.round(clampZoom(up ? now + step : now - step, topZoomRef.current, lowZoomRef.current) * 10) / 10, true);
   });
 
   async function shoot() {
@@ -1339,21 +1376,6 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
     }
   }
 
-  if (!cameraAllowed) {
-    return (
-      <View style={[styles.root, styles.center, { paddingTop: insets.top }]}>
-        <View style={styles.blockedIcon}>
-          <AnimatedIcon icon={CameraOff} size={32} color={ACCENT} strokeWidth={1.75} motion="wiggle" />
-        </View>
-        <Text style={styles.title}>Turn on the camera</Text>
-        <Text style={styles.body}>Creator Camera needs camera access to show the preview and shoot.</Text>
-        <Button mode="contained" buttonColor={ACCENT} textColor="#000" onPress={onOpenPermissions} style={styles.permButton}>
-          Review permissions
-        </Button>
-      </View>
-    );
-  }
-
   const innerColor = recordMorph.interpolate({ inputRange: [0, 1], outputRange: [ACCENT, '#FF3B30'] });
 
   // Full and Full View zoom the picture until it covers the frame when the frame is shorter than the picture
@@ -1430,13 +1452,13 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
 
   // Every button the top row can hold. The user picks four of them in Settings.
   const topButtons: Record<string, ReactNode> = {
-    Flash: <RoundIcon label="Flash" icon={flash === 'off' ? ZapOff : Zap} onPress={() => setSheet('flash')} active={flash === 'on' || ringOn} motion="zap" />,
+    Flash: flashOptions(facing === 'front').length > 1 && <RoundIcon label="Flash" icon={flash === 'off' ? ZapOff : Zap} onPress={() => setSheet('flash')} active={flash === 'on' || ringOn} motion="zap" />,
     HDR: mode === 'Photo' && <Chip label="HDR" active={settings.mergeHdr} onPress={() => settings.set('mergeHdr', !settings.mergeHdr)} />,
     Resolution: !modeInfo?.fixedSize && <Chip label={resolution} onPress={() => setSheet('resolution')} />,
     Ratio: !modeInfo?.ratio && <Chip label={ratioKey} onPress={() => setSheet('ratio')} />,
     Timer: <RoundIcon label="Timer" icon={Timer} onPress={() => setSheet('timer')} active={timer > 0} motion="wiggle" />,
-    Filters: !modeInfo?.noFilter && <RoundIcon label="Filters" icon={Sparkles} onPress={openFilters} active={filter !== 'Original'} motion="zap" />,
-    Beauty: !modeInfo?.noFilter && !isAi && <RoundIcon label="Beauty" icon={Smile} onPress={openBeauty} active={isBeautyOn(beauty.values)} motion="nod" />,
+    Filters: !modeInfo?.noFilter && <RoundIcon label="Filters" icon={Sparkles} onPress={openFilters} active={looksFor(filter) !== 'Original'} motion="zap" />,
+    Beauty: !modeInfo?.noFilter && !isAi && <RoundIcon label="Beauty" icon={Smile} onPress={openBeauty} active={isBeautyOn(beauty.values, fullLooks)} motion="nod" />,
     Grid: <RoundIcon label="Grid" icon={Grid3x3} onPress={nextGrid} active={settings.gridStyle !== 'Off'} />,
     Settings: <RoundIcon label="Settings" icon={Settings} onPress={() => staysHere() || onOpenSettings()} motion="spin" />,
   };
@@ -1458,10 +1480,10 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
   // Stream to Laptop / OBS: the laptop panel moves the same controls as the buttons here, and sees what they show.
   const [zoomNow, setZoomNow] = useState(1);
   useEffect(() => zoom.subscribe(() => setZoomNow(zoom.get())), [zoom]);
-  setCameraHandler((c: StreamCommand) => {
+  const handler = (c: StreamCommand) => {
     if (c.record?.on) void recordLive(c.record.take, c.record.project ?? '');
     else if (c.record && live.current?.id === c.record.take) stopLive();
-    if (typeof c.filter === 'string' && (LOOK_NAMES.includes(c.filter) || luts.find(c.filter))) {
+    if (typeof c.filter === 'string' && looksFor(c.filter) === c.filter && (LOOK_NAMES.includes(c.filter) || luts.find(c.filter))) {
       setFilterOpen(false);
       setFilter(c.filter);
       lastFilter = c.filter;
@@ -1469,19 +1491,22 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
     if (c.beauty && BEAUTY_CONTROLS.some((b) => b.key === c.beauty!.key)) beauty.set(c.beauty.key as BeautyKey, c.beauty.value);
     if (c.beautyReset) beauty.reset();
     if ((c.facing === 'front' || c.facing === 'back') && c.facing !== facingRef.current) flipCamera();
-    if (typeof c.zoom === 'number') zoom.set(Math.round(clampZoom(c.zoom, topZoomRef.current) * 10) / 10);
+    if (typeof c.zoom === 'number') zoom.set(Math.round(clampZoom(c.zoom, topZoomRef.current, lowZoomRef.current) * 10) / 10);
     if (typeof c.ev === 'number') changeBrightness(Math.max(-1, Math.min(1, c.ev)));
     if (typeof c.wb === 'string' && WHITE_VALUES.includes(c.wb)) setWhite(c.wb);
     if (typeof c.focusLock === 'boolean') {
       focusOn(0.5, 0.5, { x: width / 2, y: frame.top + frame.height / 2 }, c.focusLock);
       fadeRing(c.focusLock);
     }
-  });
+  };
+  // Without the camera permission there is no camera to steer. With no handler, OneClick hears that its recording is lost.
+  setCameraHandler(cameraAllowed ? handler : null);
   useEffect(() => () => setCameraHandler(null), []);
   useEffect(() => {
+    if (!cameraAllowed) return;
     reportCamera({
       filter,
-      filters: [...LOOK_NAMES.map((f) => ({ value: f, label: f })), ...luts.luts.map((l) => ({ value: l.path, label: l.name }))],
+      filters: [...LOOK_NAMES.map((f) => ({ value: f, label: f })), ...luts.luts.map((l) => ({ value: l.path, label: l.name }))].filter((f) => looksFor(f.value) === f.value),
       beauty: beauty.values,
       beautyControls: BEAUTY_CONTROLS,
       facing,
@@ -1492,9 +1517,28 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
       wbChoices: WHITE_VALUES,
       focusLocked: focus?.locked ?? false,
     });
-  }, [filter, luts.luts, beauty.values, facing, zoomNow, topZoom, brightness, white, focus?.locked]);
+  }, [cameraAllowed, filter, luts.luts, fullLooks, beauty.values, facing, zoomNow, topZoom, brightness, white, focus?.locked]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => reportCamera(null), []);
-  useEffect(() => reportRecords(canShots && !settings.streamMicOnly), [canShots, settings.streamMicOnly]);
+  useEffect(() => {
+    if (cameraAllowed) reportRecords(canShots && !settings.streamMicOnly);
+  }, [cameraAllowed, canShots, settings.streamMicOnly]);
+
+  // Below the last hook, not above it. With a return above a hook, the first drawing without the permission has
+  // fewer hooks than the next one with it, and React stops the app: every new install closed at its first start.
+  if (!cameraAllowed) {
+    return (
+      <View style={[styles.root, styles.center, { paddingTop: insets.top }]}>
+        <View style={styles.blockedIcon}>
+          <AnimatedIcon icon={CameraOff} size={32} color={ACCENT} strokeWidth={1.75} motion="wiggle" />
+        </View>
+        <Text style={styles.title}>Turn on the camera</Text>
+        <Text style={styles.body}>Creator Camera needs camera access to show the preview and shoot.</Text>
+        <Button mode="contained" buttonColor={ACCENT} textColor="#000" onPress={onOpenPermissions} style={styles.permButton}>
+          Review permissions
+        </Button>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.root} onLayout={(e) => setHeight(e.nativeEvent.layout.height)} onTouchStart={() => streamWake.current()} {...swipe.panHandlers}>
@@ -1760,7 +1804,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
           It moves up over the Pro ruler and the Dual Video / Image BG bars, so it never covers their buttons. */}
       {!onMorePage && !modeInfo?.noFilter && !isRecording && !filterOpen && !isAi && (
         <View style={[styles.sideButtons, { top: Math.min(Math.min(frame.top + frame.height - coveredByControls, fullView ? controlsTop - TOP_BAR_HEIGHT : Infinity) - (hasBlur && !beautyOpen ? 146 : 46) - (beautyOpen ? 0 : proKey ? 100 : (isDual && (settings.dualShowLayouts || settings.dualShowShape)) || isBackdrop ? 56 : 0), stripShown ? controlsTop - (fullView ? TOP_BAR_HEIGHT : 0) - 100 : Infinity) }]}>
-          <SideButton label="Beauty" icon={WandSparkles} on={isBeautyOn(beauty.values) || beautyOpen} onPress={beautyOpen ? closeBeauty : openBeauty} motion="wiggle" />
+          <SideButton label="Beauty" icon={WandSparkles} on={isBeautyOn(beauty.values, fullLooks) || beautyOpen} onPress={beautyOpen ? closeBeauty : openBeauty} motion="wiggle" />
         </View>
       )}
 
@@ -1844,11 +1888,12 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
       {/* Bottom controls. Their empty top runs over the clip strip and the shape bar, so it lets touches through. */}
       <View pointerEvents="box-none" onLayout={(e) => setBottomHeight(e.nativeEvent.layout.height)} style={[styles.bottom, { paddingBottom: insets.bottom + 18, transform: [{ translateY: -keyboard }] }]}>
         {beautyOpen ? (
-          <BeautyPanel beauty={beauty} selected={beautyKey} onSelect={setBeautyKey} onClose={closeBeauty} />
+          <BeautyPanel beauty={beauty} selected={beautyKey} onSelect={setBeautyKey} onClose={closeBeauty} full={fullLooks} />
         ) : filterOpen ? (
           <FilterPanel
             luts={luts}
-            value={filterDraft}
+            value={looksFor(filterDraft)}
+            full={fullLooks}
             onChange={setFilterDraft}
             sample={liveSample ?? lastUnfiltered}
             adjust={adjust}
@@ -1876,6 +1921,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
                 onSelect={setBeautyKey}
                 video={aiVideo}
                 onVideo={setAiVideo}
+                photos={phone().liveLooks}
                 recording={isRecording || taking}
                 comparing={compare > 0}
                 onCompare={() => setCompare((c) => (c > 0 ? 0 : 0.5))}
@@ -1884,20 +1930,20 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
               />
             ) : isPro ? (
               <>
-                {proKey && (
+                {shownKey && (
                   <StepRuler
-                    key={proKey}
-                    name={PRO_NAMES[proKey]}
-                    steps={PRO[proKey].filter((v) => v !== 'Auto')}
-                    auto={proKey === 'EV' ? '0.0' : 'Auto'}
-                    value={proValues[proKey]}
-                    label={proKey === 'WB' ? (v) => (v === 'Auto' ? v : whiteName(v)) : undefined}
-                    onChange={(v) => setProValues((p) => ({ ...p, [proKey]: v }))}
+                    key={shownKey}
+                    name={PRO_NAMES[shownKey]}
+                    steps={PRO[shownKey].filter((v) => v !== 'Auto')}
+                    auto={shownKey === 'EV' ? '0.0' : 'Auto'}
+                    value={proValues[shownKey]}
+                    label={shownKey === 'WB' ? (v) => (v === 'Auto' ? v : whiteName(v)) : undefined}
+                    onChange={(v) => setProValues((p) => ({ ...p, [shownKey]: v }))}
                   />
                 )}
                 <View style={styles.proButtons}>
-                  {PRO_KEYS.map((k) => {
-                    const on = proKey === k;
+                  {proKeys(PRO_KEYS, manual).map((k) => {
+                    const on = shownKey === k;
                     return (
                       <Pressable key={k} onPress={() => setProKey(on ? null : k)}>
                         <View style={[styles.proCircle, on && styles.proCircleOn]}>
@@ -1957,7 +2003,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
                     ))}
                   </View>
                 )}
-                <ZoomControl zoom={zoom} max={topZoom} expanded={zoomOpen} onExpandedChange={setZoomOpen} />
+                <ZoomControl zoom={zoom} max={topZoom} min={lowZoom} expanded={zoomOpen} onExpandedChange={setZoomOpen} />
               </View>
             )}
 
@@ -1997,7 +2043,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
           isVideo={isVideo}
           taking={taking}
           hideShutter={onMorePage || isScan}
-          hideFlip={onMorePage}
+          hideFlip={onMorePage || !(phone().back && phone().front)}
           isDual={isDual}
           flipKey={isDual ? String(dual.swap) : facing}
           innerColor={innerColor}
@@ -2007,7 +2053,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
           onPause={togglePause}
           onMute={toggleMute}
           onFlip={isDual ? () => changeDual({ swap: !dual.swap }) : flipCamera}
-          onGallery={() => staysHere() || onOpenGallery()}
+          onGallery={() => staysHere() || openGallery()}
         />
       </View>
 
@@ -2053,7 +2099,7 @@ export function CameraScreen({ permissions, onOpenPermissions, onRecording, onOp
         liveLook={liveLook}
         filterName={luts.nameOf(filter)}
         filterOn={filter !== 'Original'}
-        beautyOn={modeInfo?.noFilter ? null : isBeautyOn(beauty.values)}
+        beautyOn={modeInfo?.noFilter ? null : isBeautyOn(beauty.values, fullLooks)}
         onFilters={openFilters}
         onBeauty={openBeauty}
         onScript={() => setScriptOpen(true)}

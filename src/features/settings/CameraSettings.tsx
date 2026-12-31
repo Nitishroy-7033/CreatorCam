@@ -2,6 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DEFAULT_MODES, type ModeLayout } from '../camera/data/modes';
+import { phone } from './phone';
+import { fitSettings, videoRates, videoSizes } from './phoneFit';
+import { phoneVideo } from './useMicrophones';
 
 export type Shot = { uri: string; type: 'photo' | 'video'; takenAt: number };
 
@@ -10,7 +13,7 @@ export const PHOTO_QUALITIES = ['High', 'Standard', 'Low'];
 export const PHOTO_FORMATS = ['JPEG', 'HEIC'];
 /** What the volume buttons do on the camera screen. */
 export const VOLUME_ACTIONS = ['Shutter', 'Zoom', 'Normal Volume'];
-export const VIDEO_RESOLUTIONS = ['4K', '1080p', '720p'];
+export const VIDEO_RESOLUTIONS = ['4K', '1440p', '1080p', '720p'];
 /** How videos are packed. H.265 looks better at the same size; H.264 opens on every old computer. */
 export const VIDEO_FORMATS = ['H.265', 'H.264'];
 /** How much data a second of video gets, next to what the phone maker uses. */
@@ -264,7 +267,17 @@ export async function readScript(): Promise<string> {
   }
 }
 
-/** Saved settings on top of the defaults, so settings added in later versions get a value. */
+/** The video sizes this phone can record, largest first. With `front` given: for that camera only. */
+export const phoneVideoSizes = (front?: boolean) => videoSizes(VIDEO_RESOLUTIONS, phone(), front);
+/** The bitrates this phone can record. Auto is always one of them. */
+export const phoneVideoRates = () => videoRates(VIDEO_BITRATES, phone());
+/** Every choice this phone cannot do becomes the best one it can. */
+const fit = (s: Settings) => fitSettings(s, phone(), VIDEO_RESOLUTIONS, phoneVideo().fps, VIDEO_BITRATES);
+
+/**
+ * Saved settings on top of the defaults, so settings added in later versions get a value. Then fitted to the phone:
+ * the settings may come from a backup of a phone that can do more.
+ */
 function readSaved(raw: string): Settings {
   // Photos and videos once shared one ratio, called defaultRatio. Both start from that choice.
   const { defaultRatio, ...saved } = JSON.parse(raw) as Partial<Settings> & { defaultRatio?: string };
@@ -273,7 +286,7 @@ function readSaved(raw: string): Settings {
   // The size once carried the speed with it, as in "4K 30fps".
   // Stabilization once had an "Auto" that did the same as Standard.
   const stabilization = STABILIZATION.includes(all.stabilization) ? all.stabilization : DEFAULTS.stabilization;
-  return { ...all, stabilization, videoResolution: all.videoResolution.split(' ')[0] };
+  return fit({ ...all, stabilization, videoResolution: all.videoResolution.split(' ')[0] });
 }
 
 type Value = Settings & {
@@ -287,7 +300,7 @@ const Ctx = createContext<Value | null>(null);
 
 /** Saved camera settings shared by the camera and the Settings page. Session data is in CameraSession. */
 export function CameraSettingsProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useState(DEFAULTS);
+  const [settings, setSettings] = useState(() => fit(DEFAULTS));
   const [loaded, setLoaded] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -320,7 +333,7 @@ export function CameraSettingsProvider({ children }: { children: ReactNode }) {
       ...settings,
       loaded,
       set,
-      reset: () => setSettings(DEFAULTS),
+      reset: () => setSettings(fit(DEFAULTS)),
     }),
     [settings, loaded, set],
   );

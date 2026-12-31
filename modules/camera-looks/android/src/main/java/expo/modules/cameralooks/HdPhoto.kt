@@ -2,6 +2,7 @@ package expo.modules.cameralooks
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -13,29 +14,42 @@ import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
+import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Log
 import android.util.Size
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.Executor
+import kotlin.math.abs
 
 /**
- * EXPERIMENTAL: full-sensor (50MP) photos on MediaTek phones made by Transsion (TECNO, Infinix, itel).
+ * Photos at the full size of the sensor: 48, 50, 64, 108, 200MP, whatever the phone has.
  *
- * These phones hide the full size from the normal Android size list. The maker's own camera app finds it in a private
- * list (com.transsion.availableHDStreamConfigurations) and turns it on with a private switch
- * (com.mediatek.control.capture.remosaicenable). CameraX can only use listed sizes, so one photo at this size needs
- * a short Camera2 session of its own: the caller stops CameraX first and starts it again afterwards.
+ * Most phones keep the full size out of the normal size list. There are three places to find it, see `find`. CameraX
+ * can only use listed sizes, so one photo at this size needs a short Camera2 session of its own: the caller stops
+ * CameraX first and starts it again afterwards.
  */
 object HdPhoto {
+  private const val TAG = "HdPhoto"
   private const val SIZES_KEY = "com.transsion.availableHDStreamConfigurations"
   private const val REMOSAIC_KEY = "com.mediatek.control.capture.remosaicenable"
+  /** The size the maker gives its own camera, as "50M". Some phones say it nowhere else. The front one is often empty. */
+  private const val CLAIM_BACK = "ro.odm.camera.rear.resolution"
+  private const val CLAIM_FRONT = "ro.odm.camera.front.resolution"
   private const val TIMEOUT_MS = 8000L
+  /** A larger photo takes longer to make and to write. */
+  private const val TIMEOUT_PER_MP = 60L
   /** Light, white and focus get this long to settle before the photo is taken anyway. */
   private const val SETTLE_MS = 2500L
   /** Up to this zoom the middle of a 50MP photo still has about 12MP of real detail. */
   private const val MOST_ZOOM = 2.05f
+
+  /** The full size of one camera. `pixelMode`: the camera must be switched to its full sensor in the official way. */
+  class Full(val id: String, val size: Size, val pixelMode: Boolean)
 
   /**
    * What the live camera was set to at the tap. This photo runs in a camera session of its own, which would otherwise
@@ -96,8 +110,9 @@ object HdPhoto {
   /**
    * Whether the full size gives the better photo now. In the dark the normal size does: it joins four sensor points
    * into one. The torch and a focus lock would be lost, because this photo has to restart the camera.
+   * Below 1x the picture comes from the ultra-wide lens, and the full size is only on the main one.
    */
-  fun worthIt(dark: Boolean, zoom: Float, torch: Boolean, locked: Boolean) = !dark && !torch && !locked && zoom <= MOST_ZOOM
+  fun worthIt(dark: Boolean, zoom: Float, torch: Boolean, locked: Boolean) = !dark && !torch && !locked && zoom in 0.99f..MOST_ZOOM
 
   /** True when light, white and focus are ready. A null state means the camera does not report it. */
   fun settled(light: Int?, white: Int?, focus: Int?, lensMoving: Boolean): Boolean {
@@ -110,31 +125,83 @@ object HdPhoto {
     return lightReady && whiteReady && focusReady && !lensMoving
   }
 
-  /** The back or front camera's id and its hidden full size, or null when the phone has none. */
-  fun find(context: Context, front: Boolean): Pair<String, Size>? = runCatching {
-    if (android.os.Build.VERSION.SDK_INT < 29) return null // keys by name need Android 10
+  /**
+   * The full size of the back or front camera, or null when the normal list already has it. The largest of:
+   * 1. the official full-sensor list of Android 12 and newer;
+   * 2. the private list of phones made by Transsion (TECNO, Infinix, itel).
+   * When both are empty: 3. the size the maker states for this camera. Android then takes the photo without listing
+   * the size, and the phone may enlarge a smaller picture to reach it.
+   */
+  fun find(context: Context, front: Boolean): Full? = runCatching {
+    if (Build.VERSION.SDK_INT < 28) return null // the camera calls in `take` need Android 9
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     val facing = if (front) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
     val id = manager.cameraIdList.firstOrNull { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == facing }
       ?: return null
     val info = manager.getCameraCharacteristics(id)
-    // Vendor keys are not in `info.keys` for normal apps, so the key is asked for by name.
-    val read = runCatching { info.get(CameraCharacteristics.Key(SIZES_KEY, IntArray::class.java)) }
-    android.util.Log.i("HdPhoto", "camera $id hidden sizes: ${read.getOrNull()?.toList()} ${read.exceptionOrNull()?.message ?: ""}")
-    val values = read.getOrNull() ?: return null
-    // Groups of four: format, width, height, direction (0 = output). The HAL writes JPEG as 33 (BLOB), not 256.
-    val biggest = values.toList().chunked(4)
-      .filter { it.size == 4 && (it[0] == 33 || it[0] == ImageFormat.JPEG) && it[3] == 0 }
-      .maxByOrNull { it[1].toLong() * it[2] } ?: return null
-    val normalMax = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-      ?.getOutputSizes(ImageFormat.JPEG)?.maxOfOrNull { it.width.toLong() * it.height } ?: 0L
-    // Only worth it when it really is bigger than what the camera shows to every app.
-    if (biggest[1].toLong() * biggest[2] <= normalMax) null else id to Size(biggest[1], biggest[2])
-  }.getOrNull()
+    val normal = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.let { jpegs(it) }?.maxByOrNull { area(it) } ?: return null
+    val official = if (Build.VERSION.SDK_INT < 31) null else
+      info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)?.let { jpegs(it) }?.maxByOrNull { area(it) }
+    // Vendor keys are not in `info.keys` for normal apps, so the key is asked for by name. That needs Android 10.
+    val hidden = if (Build.VERSION.SDK_INT < 29) null else
+      runCatching { info.get(CameraCharacteristics.Key(SIZES_KEY, IntArray::class.java)) }.getOrNull()?.let { largest(it) }
+    val stated = claimed(normal.width, normal.height, property(if (front) CLAIM_FRONT else CLAIM_BACK))
+    val best = listOfNotNull(official?.let { Full(id, it, true) }, hidden?.let { (w, h) -> Full(id, Size(w, h), false) })
+      .filter { area(it.size) > area(normal) }.maxByOrNull { area(it.size) }
+      ?: stated?.let { (w, h) -> Full(id, Size(w, h), false) }
+    Log.i(TAG, "camera $id: normal $normal, official $official, hidden $hidden, stated $stated, full ${best?.size}")
+    best?.takeUnless { isRefused(context, it.id, it.size) }
+  }.onFailure { Log.w(TAG, "The full size is not known", it) }.getOrNull()
 
-  /** Takes one JPEG at `size` into `file`. `turn` is how far the phone is turned (0, 90, 180, 270). */
+  private fun area(size: Size) = size.width.toLong() * size.height
+
+  private fun jpegs(map: StreamConfigurationMap) =
+    map.getOutputSizes(ImageFormat.JPEG).orEmpty().toList() + map.getHighResolutionOutputSizes(ImageFormat.JPEG).orEmpty()
+
+  /** The largest JPEG in the private list: groups of format, width, height, direction (0 = output). JPEG is 33 (BLOB) here. */
+  fun largest(values: IntArray): Pair<Int, Int>? = values.toList().chunked(4)
+    .filter { it.size == 4 && (it[0] == 33 || it[0] == ImageFormat.JPEG) && it[3] == 0 }
+    .maxByOrNull { it[1].toLong() * it[2] }?.let { it[1] to it[2] }
+
+  /**
+   * The size behind a maker's "50M", or null. A full size is the normal one with every point split in 2x2, 3x3 or 4x4,
+   * so 4096x3072 (13MP) and "50M" give 8192x6144. A claim that fits none of them is not used.
+   */
+  fun claimed(width: Int, height: Int, claim: String?): Pair<Int, Int>? {
+    val asked = claim?.let { Regex("""^\s*(\d+)\s*MP?\s*$""", RegexOption.IGNORE_CASE).find(it) }?.groupValues?.get(1)?.toIntOrNull() ?: return null
+    return (2..4).map { width * it to height * it }.firstOrNull { (w, h) -> abs(w.toLong() * h / 1e6 - asked) <= asked * 0.05 }
+  }
+
+  /** A setting of the phone, or null. Android has no public call for it. */
+  @SuppressLint("PrivateApi")
+  private fun property(name: String): String? = runCatching {
+    Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as? String
+  }.getOrNull()?.ifBlank { null }
+
+  // A phone can list or state a size and still not give it. The app then stops to offer it, until the phone gets a
+  // new system version.
+  private fun notes(context: Context) = context.getSharedPreferences("full-photo", Context.MODE_PRIVATE)
+
+  private fun isRefused(context: Context, id: String, size: Size) = notes(context).getString("no/$id/$size", null) == Build.FINGERPRINT
+
+  /**
+   * Keeps how a photo at this size went. `never`: the phone clearly does not give it. Another fault counts from the
+   * second time, and only while no photo at this size has worked: another app may just have taken the camera.
+   */
+  private fun note(context: Context, id: String, size: Size, worked: Boolean, never: Boolean) {
+    val old = notes(context)
+    val faults = old.getInt("faults/$id/$size", 0) + 1
+    val hasWorked = worked || old.getBoolean("yes/$id/$size", false)
+    val refused = never || (!hasWorked && faults >= 2)
+    old.edit().putInt("faults/$id/$size", if (worked) 0 else faults).putBoolean("yes/$id/$size", hasWorked)
+      .apply { if (refused) putString("no/$id/$size", Build.FINGERPRINT) }.apply()
+  }
+
+  /** Takes one JPEG at the full size into `file`. `turn` is how far the phone is turned (0, 90, 180, 270). */
   @SuppressLint("MissingPermission") // the camera page only opens once the camera is allowed
-  fun take(context: Context, id: String, size: Size, quality: Int, turn: Int, look: Look, file: File, done: (Result<File>) -> Unit) {
+  fun take(context: Context, full: Full, quality: Int, turn: Int, look: Look, file: File, done: (Result<File>) -> Unit) {
+    val id = full.id
+    val size = full.size
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     val info = manager.getCameraCharacteristics(id)
     val thread = HandlerThread("HdPhoto").apply { start() }
@@ -146,9 +213,10 @@ object HdPhoto {
     var device: CameraDevice? = null
     var finished = false
 
-    fun finish(result: Result<File>) {
+    fun finish(result: Result<File>, never: Boolean = false) {
       if (finished) return
       finished = true
+      note(context, id, size, worked = result.isSuccess && !never, never = never)
       handler.removeCallbacksAndMessages(null)
       runCatching { device?.close() }
       runCatching { reader.close() }
@@ -157,23 +225,30 @@ object HdPhoto {
       handler.postDelayed({ thread.quitSafely() }, 1000)
       done(result)
     }
-    handler.postDelayed({ finish(Result.failure(LookFailedException("The 50MP photo took too long. Try the normal size."))) }, TIMEOUT_MS)
+    handler.postDelayed({ finish(Result.failure(LookFailedException("The full-size photo took too long. Try the normal size."))) }, TIMEOUT_MS + area(size) / 1_000_000 * TIMEOUT_PER_MP)
 
     meter.setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.close() } }, handler)
     reader.setOnImageAvailableListener({ r ->
       val result = runCatching {
         r.acquireNextImage().use { image ->
+          // Straight to the file: a 200MP photo is too large to hold in memory a second time.
           val buffer = image.planes[0].buffer
-          val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
-          file.writeBytes(bytes)
+          FileOutputStream(file).use { out -> while (buffer.hasRemaining()) out.channel.write(buffer) }
         }
         file
       }
-      finish(result)
+      // Asked for a size it does not have, Android gives a smaller one and says nothing. The photo itself is good.
+      val got = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(file.path, it) }
+      val smaller = result.isSuccess && got.outWidth.toLong() * got.outHeight < area(size) * 95 / 100
+      Log.i(TAG, "asked $size, got ${got.outWidth}x${got.outHeight}")
+      finish(result, never = smaller)
     }, handler)
 
     val canFocus = (info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f) > 0f
-    val remosaic = CaptureRequest.Key(REMOSAIC_KEY, IntArray::class.java)
+    /** Without this switch a MediaTek phone gives an enlarged normal photo. Other phones do not know it. */
+    fun wholeSensor(on: CaptureRequest.Builder) {
+      if (!full.pixelMode) runCatching { on.set(CaptureRequest.Key(REMOSAIC_KEY, IntArray::class.java), intArrayOf(1)) }
+    }
 
     fun shoot(camera: CameraDevice, s: CameraCaptureSession) {
       val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
@@ -181,7 +256,8 @@ object HdPhoto {
         set(CaptureRequest.JPEG_QUALITY, quality.coerceIn(1, 100).toByte())
         look.put(this)
         set(CaptureRequest.JPEG_ORIENTATION, orientation(info, turn))
-        set(remosaic, intArrayOf(1))
+        wholeSensor(this)
+        if (full.pixelMode && Build.VERSION.SDK_INT >= 31) set(CaptureRequest.SENSOR_PIXEL_MODE, CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
       }.build()
       s.capture(request, null, handler)
     }
@@ -194,7 +270,7 @@ object HdPhoto {
       val settle = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
         addTarget(meter.surface)
         look.put(this)
-        set(remosaic, intArrayOf(1))
+        wholeSensor(this)
       }.build()
       s.setRepeatingRequest(settle, object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(x: CameraCaptureSession, r: CaptureRequest, t: TotalCaptureResult) {
@@ -209,13 +285,13 @@ object HdPhoto {
           )
           // A few frames first: the very first ones can report "settled" before metering starts.
           if ((settled && frames >= 4) || System.currentTimeMillis() - since > SETTLE_MS) {
-            android.util.Log.i("HdPhoto", "settled: $settled after ${System.currentTimeMillis() - since} ms, by hand: ${look.time} ns ISO ${look.iso}, focus ${look.focus}")
+            Log.i(TAG, "settled: $settled after ${System.currentTimeMillis() - since} ms, by hand: ${look.time} ns ISO ${look.iso}, focus ${look.focus}")
             shot = true
             runCatching { s.stopRepeating() }
             try {
               shoot(camera, s)
             } catch (e: Exception) {
-              finish(Result.failure(LookFailedException("The 50MP photo failed: ${e.message}", e)))
+              finish(Result.failure(LookFailedException("The full-size photo failed: ${e.message}", e)))
             }
           }
         }
@@ -223,19 +299,21 @@ object HdPhoto {
     }
 
     fun open(camera: CameraDevice, withMeter: Boolean) {
-      val outputs = listOfNotNull(OutputConfiguration(reader.surface), if (withMeter) OutputConfiguration(meter.surface) else null)
+      val photo = OutputConfiguration(reader.surface)
+      if (full.pixelMode && Build.VERSION.SDK_INT >= 31) photo.addSensorPixelModeUsed(CameraMetadata.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
+      val outputs = listOfNotNull(photo, if (withMeter) OutputConfiguration(meter.surface) else null)
       val config = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor, object : CameraCaptureSession.StateCallback() {
         override fun onConfigured(s: CameraCaptureSession) {
           try {
             if (withMeter) meterThenShoot(camera, s) else shoot(camera, s)
           } catch (e: Exception) {
-            finish(Result.failure(LookFailedException("The 50MP photo failed: ${e.message}", e)))
+            finish(Result.failure(LookFailedException("The full-size photo failed: ${e.message}", e)))
           }
         }
 
         override fun onConfigureFailed(s: CameraCaptureSession) {
           // Some phones allow only the big stream: take it without metering then.
-          if (withMeter) open(camera, false) else finish(Result.failure(LookFailedException("This phone did not allow the 50MP size")))
+          if (withMeter) open(camera, false) else finish(Result.failure(LookFailedException("This phone did not allow its full photo size. The next photo uses the normal size.")), never = true)
         }
       })
       camera.createCaptureSession(config)
@@ -247,22 +325,22 @@ object HdPhoto {
         try {
           open(camera, true)
         } catch (e: Exception) {
-          finish(Result.failure(LookFailedException("The 50MP photo failed: ${e.message}", e)))
+          finish(Result.failure(LookFailedException("The full-size photo failed: ${e.message}", e)))
         }
       }
 
       override fun onDisconnected(camera: CameraDevice) {
-        finish(Result.failure(LookFailedException("The camera closed during the 50MP photo")))
+        finish(Result.failure(LookFailedException("The camera closed during the full-size photo")))
       }
 
       override fun onError(camera: CameraDevice, error: Int) {
-        finish(Result.failure(LookFailedException("The camera failed during the 50MP photo (error $error)")))
+        finish(Result.failure(LookFailedException("The camera failed during the full-size photo (error $error)")))
       }
     }
     try {
       manager.openCamera(id, executor, callback)
     } catch (e: Exception) {
-      finish(Result.failure(LookFailedException("The camera could not open for the 50MP photo: ${e.message}", e)))
+      finish(Result.failure(LookFailedException("The camera could not open for the full-size photo: ${e.message}", e)))
     }
   }
 

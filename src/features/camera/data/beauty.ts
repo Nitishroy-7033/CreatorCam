@@ -32,7 +32,11 @@ export const BUILT_IN_PRESETS: BeautyPreset[] = [
   { name: 'Slim', values: { ...ZERO_SHAPE, smooth: 20, tone: 0, brighten: 0, slim: 70, vFace: 60, chin: 35 }, builtIn: true },
 ];
 
-export const isBeautyOn = (v: BeautyValues) => BEAUTY_CONTROLS.some((c) => v[c.key] > 0);
+/** The controls that show: all of them, or the two colour ones where the live picture can show nothing else. */
+export const beautyControls = (full: boolean) => (full ? BEAUTY_CONTROLS : BEAUTY_CONTROLS.filter((c) => c.key === 'tone' || c.key === 'brighten'));
+
+/** With `full` false only the two colour controls count: a smoothing set in a video mode does nothing on such a photo. */
+export const isBeautyOn = (v: BeautyValues, full = true) => beautyControls(full).some((c) => v[c.key] > 0);
 
 /** The face shape amounts for the native side (0 to 1 each), or null when none is on. */
 export function shapeAmounts(v: BeautyValues): number[] | null {

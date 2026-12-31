@@ -12,16 +12,21 @@ const ACCENT = '#FF9500'; // same orange as the rest of the camera
 const BUTTON_BG = 'rgba(40,40,42,0.55)';
 
 // The ruler uses a log scale, so 1x-2x gets as much room as 5x-10x. That is how lenses feel.
+// It starts at `min`: 1x, or less on a phone with an ultra-wide lens, where the ruler is that much longer.
 const RULER_WIDTH = 640;
 const LOG_MAX = Math.log(MAX_ZOOM);
-const toPos = (level: number) => (Math.log(level) / LOG_MAX) * RULER_WIDTH;
-const fromPos = (pos: number) => Math.exp((Math.min(Math.max(pos, 0), RULER_WIDTH) / RULER_WIDTH) * LOG_MAX);
+const toPos = (level: number, min = MIN_ZOOM) => (Math.log(level / min) / LOG_MAX) * RULER_WIDTH;
+const fromPos = (pos: number, min = MIN_ZOOM) => min * Math.exp((Math.min(Math.max(pos, 0), toPos(MAX_ZOOM, min)) / RULER_WIDTH) * LOG_MAX);
 const round1 = (level: number) => Math.round(level * 10) / 10;
-export const clampZoom = (level: number, max = MAX_ZOOM) => Math.min(max, Math.max(MIN_ZOOM, level));
+export const clampZoom = (level: number, max = MAX_ZOOM, min = MIN_ZOOM) => Math.min(max, Math.max(min, level));
 
-/** Fine ticks near 1x, wider steps at high zoom. */
-function buildTicks(max: number) {
+/** Fine ticks near 1x, wider steps at high zoom. Below 1x: the widest point of the lens, then every 0.1. */
+function buildTicks(max: number, min: number) {
   const ticks: number[] = [];
+  if (min < 1) {
+    ticks.push(min);
+    for (let l = Math.floor(min * 10 + 1.001) / 10; l < 0.999; l += 0.1) ticks.push(Math.round(l * 100) / 100);
+  }
   for (let l = 1; l <= max + 0.001; l += l < 2 ? 0.1 : l < 5 ? 0.25 : 0.5) ticks.push(Math.round(l * 100) / 100);
   return ticks;
 }
@@ -60,21 +65,26 @@ type Props = {
   zoom: ZoomStore;
   /** Strongest zoom of the camera in use; the front one usually has less. */
   max: number;
+  /** Widest zoom of the camera in use: 1, or less with an ultra-wide lens, such as 0.6. */
+  min: number;
   /** Expanded shows the ruler and lens circles; the parent hides the mode strip meanwhile. */
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
 };
 
-export function ZoomControl({ zoom, max, expanded, onExpandedChange }: Props) {
-  const ticks = useMemo(() => buildTicks(max), [max]);
+export function ZoomControl({ zoom, max, min, expanded, onExpandedChange }: Props) {
+  const ticks = useMemo(() => buildTicks(max, min), [max, min]);
   const curve = useCurveSliders();
   const value = useFrameValue(zoom);
-  const lenses = LENSES.filter((l) => l <= max);
+  // The ultra-wide lens gets its own button, in front of 1x.
+  const lenses = useMemo(() => [...(min < 1 ? [min] : []), ...LENSES.filter((l) => l <= max)], [min, max]);
   const maxRef = useRef(max);
   maxRef.current = max;
+  const minRef = useRef(min);
+  minRef.current = min;
   const [width, setWidth] = useState(0);
   const [idleKey, setIdleKey] = useState(0);
-  const offset = useRef(new Animated.Value(-toPos(value))).current;
+  const offset = useRef(new Animated.Value(-toPos(value, min))).current;
   const reveal = useRef(new Animated.Value(1)).current;
   const dragging = useRef(false);
   const startPos = useRef(0);
@@ -83,9 +93,9 @@ export function ZoomControl({ zoom, max, expanded, onExpandedChange }: Props) {
 
   // Slide the ruler under the fixed centre line. While dragging it follows the finger exactly.
   useEffect(() => {
-    if (dragging.current) offset.setValue(-toPos(value));
-    else Animated.spring(offset, { toValue: -toPos(value), useNativeDriver: true, speed: 18, bounciness: 4 }).start();
-  }, [value, offset]);
+    if (dragging.current) offset.setValue(-toPos(value, min));
+    else Animated.spring(offset, { toValue: -toPos(value, min), useNativeDriver: true, speed: 18, bounciness: 4 }).start();
+  }, [value, min, offset]);
 
   // Fade and lift in whenever we switch between the pill and the ruler.
   useEffect(() => {
@@ -107,11 +117,11 @@ export function ZoomControl({ zoom, max, expanded, onExpandedChange }: Props) {
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
         dragging.current = true;
-        startPos.current = toPos(zoom.get());
+        startPos.current = toPos(zoom.get(), minRef.current);
         onExpandedRef.current(true);
       },
       onPanResponderMove: (_, g) => {
-        const level = Math.round(clampZoom(fromPos(startPos.current - g.dx * 1.2), maxRef.current) * 100) / 100; // fine steps = smooth
+        const level = Math.round(clampZoom(fromPos(startPos.current - g.dx * 1.2, minRef.current), maxRef.current, minRef.current) * 100) / 100; // fine steps = smooth
         zoom.set(level, true);
         dragTick(level);
       },
@@ -133,7 +143,9 @@ export function ZoomControl({ zoom, max, expanded, onExpandedChange }: Props) {
   }
 
   const lift = reveal.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
-  const collapsedOn = value < 2 ? 0 : 1;
+  // The small pill: the ultra-wide lens where there is one, then 1x and 2x. The lit one shows the zoom of this moment.
+  const chips = min < 1 ? [min, 1, 2] : [1, 2];
+  const collapsedOn = (min < 1 && value >= 0.95 ? 1 : 0) + (value < 2 ? 0 : 1);
 
   return (
     <View style={styles.wrap} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} {...pan.panHandlers}>
@@ -146,21 +158,21 @@ export function ZoomControl({ zoom, max, expanded, onExpandedChange }: Props) {
             <CurveDial
               width={width}
               marks={ticks.map((t) => {
-                const lens = LENSES.includes(t);
-                return { key: t, x: toPos(t) - toPos(value), major: lens, label: lens ? `${t}` : undefined, sub: lens ? `${BASE_MM * t}mm` : undefined };
+                const lens = lenses.includes(t);
+                return { key: t, x: toPos(t) - toPos(value), major: lens, label: lens ? `${round1(t)}` : undefined, sub: lens ? `${Math.round(BASE_MM * t)}mm` : undefined };
               })}
             />
           ) : (
           <View style={styles.rulerWindow} pointerEvents="none">
-            <Animated.View style={[styles.ruler, { transform: [{ translateX: Animated.add(offset, width / 2) }] }]}>
+            <Animated.View style={[styles.ruler, { width: toPos(MAX_ZOOM, min), transform: [{ translateX: Animated.add(offset, width / 2) }] }]}>
               {lenses.map((l) => (
-                <View key={`l${l}`} style={[styles.labelSlot, { left: toPos(l) - 30 }]}>
-                  <Text style={styles.lensLabel}>{l}</Text>
-                  <Text style={styles.mmLabel}>{BASE_MM * l}mm</Text>
+                <View key={`l${l}`} style={[styles.labelSlot, { left: toPos(l, min) - 30 }]}>
+                  <Text style={styles.lensLabel}>{round1(l)}</Text>
+                  <Text style={styles.mmLabel}>{Math.round(BASE_MM * l)}mm</Text>
                 </View>
               ))}
               {ticks.map((t) => (
-                <View key={t} style={[styles.tick, LENSES.includes(t) && styles.tickMajor, { left: toPos(t) }]} />
+                <View key={t} style={[styles.tick, lenses.includes(t) && styles.tickMajor, { left: toPos(t, min) }]} />
               ))}
             </Animated.View>
             <View style={styles.centerLine} />
@@ -172,7 +184,7 @@ export function ZoomControl({ zoom, max, expanded, onExpandedChange }: Props) {
               return (
                 <Pressable key={l} onPress={() => pick(l)} hitSlop={6}>
                   <View style={[styles.circle, on && styles.circleOn]}>
-                    <Text style={[styles.circleText, on && styles.circleTextOn]}>{on ? formatZoom(l) : l}</Text>
+                    <Text style={[styles.circleText, on && styles.circleTextOn]}>{on ? formatZoom(l) : round1(l)}</Text>
                   </View>
                 </Pressable>
               );
@@ -181,12 +193,12 @@ export function ZoomControl({ zoom, max, expanded, onExpandedChange }: Props) {
         </Animated.View>
       ) : (
         <Animated.View key="pill" style={[styles.pill, { opacity: reveal }]}>
-          {[1, 2].map((l, i) => {
+          {chips.map((l, i) => {
             const on = i === collapsedOn;
             return (
               <Pressable key={l} onPress={() => pick(on ? value : l)} hitSlop={4}>
                 <View style={[styles.chip, on && styles.chipOn]}>
-                  <Text style={[styles.chipText, on && styles.chipTextOn]}>{on ? formatZoom(value) : l}</Text>
+                  <Text style={[styles.chipText, on && styles.chipTextOn]}>{on ? formatZoom(value) : round1(l)}</Text>
                 </View>
               </Pressable>
             );

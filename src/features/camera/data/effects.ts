@@ -62,4 +62,6 @@ export function fxList(name: string, strength = 1): number[] | null {
 export const effectSmooth = (name: string, strength = 1) => (find(name)?.smooth ?? 0) * strength;
 
 export const EFFECT_NAMES = EFFECTS.map((e) => e.name);
+/** An effect or a .cube look does more than change colours. On photos it can be seen live only on Android 13 and newer. */
+export const needsShader = (look: string) => EFFECT_NAMES.includes(look) || look.endsWith('.lut');
 export const effectMatrix = (name: string) => find(name)?.matrix ?? null;

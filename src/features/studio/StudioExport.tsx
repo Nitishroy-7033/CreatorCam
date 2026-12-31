@@ -8,6 +8,8 @@ import Svg, { Circle } from 'react-native-svg';
 import { editCover, editOpen, EditPlayer, type EditPlayerRef, freeSpace } from '../../../modules/camera-looks/index';
 import { AnimatedIcon } from '../../components/AnimatedIcon';
 import { showToast } from '../../components/Toast';
+import { phone } from '../settings/phone';
+import { exportSize } from '../settings/phoneFit';
 import { type Clock, createClock, formatTime, useClock } from './clock';
 import { useClipPicture } from './components/ClipPicture';
 import { PreviewTexts } from './components/PreviewTexts';
@@ -17,14 +19,17 @@ import { RATIOS, type StudioProject, totalLength } from './model/project';
 import { toPlan } from './toPlan';
 
 type Look = Omit<ExportChoice, 'name' | 'soundOnly'>;
-const PRESETS: { name: string; note: string; icon: LucideIcon; look: Look }[] = [
-  { name: 'Reels & Shorts', note: '1080p · 30 fps', icon: Smartphone, look: { quality: 1080, rate: 30, small: false, level: 1 } },
-  { name: 'YouTube', note: '4K · 30 fps', icon: MonitorPlay, look: { quality: 2160, rate: 30, small: false, level: 1 } },
-  { name: 'Best quality', note: '4K · up to 60 fps', icon: Sparkles, look: { quality: 2160, rate: 60, small: true, level: 1.4 } },
-  { name: 'Small file', note: '720p · 30 fps', icon: Feather, look: { quality: 720, rate: 30, small: true, level: 0.6 } },
+const PRESETS: { name: string; icon: LucideIcon; look: Look }[] = [
+  { name: 'Reels & Shorts', icon: Smartphone, look: { quality: 1080, rate: 30, small: false, level: 1 } },
+  { name: 'YouTube', icon: MonitorPlay, look: { quality: 2160, rate: 30, small: false, level: 1 } },
+  { name: 'Best quality', icon: Sparkles, look: { quality: 2160, rate: 60, small: true, level: 1.4 } },
+  { name: 'Small file', icon: Feather, look: { quality: 720, rate: 30, small: true, level: 0.6 } },
 ];
-const QUALITIES: [Quality, string][] = [[720, '720p'], [1080, '1080p'], [2160, '4K']];
+const QUALITIES: [Quality, string][] = [[720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']];
 const RATES: [Rate, string][] = [[24, '24'], [30, '30'], [60, 'Up to 60']];
+const sameLook = (a: Look, b: Look) => (Object.keys(a) as (keyof Look)[]).every((k) => a[k] === b[k]);
+/** The line below the name of a ready-made choice: '4K · up to 60 fps'. */
+const noteOf = (look: Look) => `${QUALITIES.find(([quality]) => quality === look.quality)?.[1] ?? `${look.quality}p`} · ${look.rate === 60 ? 'up to 60' : look.rate} fps`;
 const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 const nothing = () => {};
 
@@ -34,7 +39,16 @@ export function StudioExport({ project, onBack }: { project: StudioProject; onBa
   const insets = useSafeAreaInsets();
   const screen = useWindowDimensions();
   const job = useExportJob();
-  const [look, setLook] = useState<Look>(PRESETS[0].look);
+  // Only the sizes this phone can pack into a file.
+  const support = phone();
+  // A ready-made choice that asks for more than the phone can pack gets the largest size that works: "Best quality"
+  // is 1440p on a phone that stops there. A choice that then equals an earlier one goes away.
+  // Without H.265 no choice asks for it: the file would get the low bitrate of H.265 in the H.264 form.
+  const offeredPresets = PRESETS.map((p) => ({ ...p, look: { ...p.look, quality: exportSize(p.look.quality, support) as Quality, small: p.look.small && support.hevc } })).filter(
+    (p, i, all) => all.findIndex((q) => sameLook(q.look, p.look)) === i,
+  );
+  const offeredSizes = QUALITIES.filter(([quality]) => support.encode.includes(quality));
+  const [look, setLook] = useState<Look>((offeredPresets[0] ?? PRESETS[0]).look);
   const [soundOnly, setSoundOnly] = useState(false);
   const [name, setName] = useState(project.name);
   const [more, setMore] = useState(false);
@@ -134,6 +148,7 @@ export function StudioExport({ project, onBack }: { project: StudioProject; onBa
               <AnimatedIcon icon={Pencil} size={15} color={colors.onSurfaceVariant} motion="wiggle" />
             </View>
 
+            {support.saveFiles && (
             <View style={[styles.switch, { backgroundColor: colors.surfaceVariant }]}>
               {[
                 { on: !soundOnly, icon: Film, label: 'Video', value: false },
@@ -145,14 +160,15 @@ export function StudioExport({ project, onBack }: { project: StudioProject; onBa
                 </Pressable>
               ))}
             </View>
+            )}
 
             {soundOnly ? (
               <Text style={{ color: colors.onSurfaceVariant, fontSize: 14, lineHeight: 20, marginTop: 14 }}>Saves the mixed sound of the clips, layers, music and voice as an M4A file.</Text>
             ) : (
               <>
                 <View style={styles.presets}>
-                  {PRESETS.map((p) => {
-                    const on = (Object.keys(p.look) as (keyof Look)[]).every((k) => p.look[k] === look[k]);
+                  {offeredPresets.map((p) => {
+                    const on = sameLook(p.look, look);
                     return (
                       <Pressable
                         key={p.name}
@@ -164,7 +180,7 @@ export function StudioExport({ project, onBack }: { project: StudioProject; onBa
                         <AnimatedIcon icon={p.icon} size={20} color={on ? colors.primary : colors.onSurface} trigger={on} />
                         <Text style={{ color: colors.onSurface, fontSize: 15, fontWeight: '600' }}>{p.name}</Text>
                         <Text style={{ color: colors.onSurfaceVariant, fontSize: 12 }}>
-                          {p.note} · {size(((bitrateFor(project, p.look) + 192_000) / 8) * length)}
+                          {noteOf(p.look)} · {size(((bitrateFor(project, p.look) + 192_000) / 8) * length)}
                         </Text>
                       </Pressable>
                     );
@@ -180,7 +196,7 @@ export function StudioExport({ project, onBack }: { project: StudioProject; onBa
                 {more && (
                   <View style={{ gap: 14 }}>
                     <Setting name="Size">
-                      {QUALITIES.map(([value, label]) => (
+                      {offeredSizes.map(([value, label]) => (
                         <Chip key={value} label={label} on={look.quality === value} onPress={() => change({ quality: value })} />
                       ))}
                     </Setting>
@@ -189,10 +205,12 @@ export function StudioExport({ project, onBack }: { project: StudioProject; onBa
                         <Chip key={value} label={label} on={look.rate === value} onPress={() => change({ rate: value })} />
                       ))}
                     </Setting>
+                    {support.hevc && (
                     <Setting name="Format" note={look.small ? 'Smaller file with the same detail. Very old devices cannot play it.' : 'Plays everywhere.'}>
                       <Chip label="H.264" on={!look.small} onPress={() => change({ small: false })} />
                       <Chip label="HEVC" on={look.small} onPress={() => change({ small: true })} />
                     </Setting>
+                    )}
                     <Slider name="Detail" value={look.level} min={0.3} max={2} format={() => `${Math.round(bitrateFor(project, look) / 1e6)} Mb/s`} onChange={(v) => change({ level: Math.round(v * 20) / 20 })} />
                   </View>
                 )}

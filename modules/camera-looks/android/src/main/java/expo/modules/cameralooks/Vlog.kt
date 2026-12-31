@@ -8,6 +8,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -61,7 +62,10 @@ object Vlog {
       reader.setDataSource(clip.path)
       val seconds = (reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
       val picture = File(folder(context), "${clip.nameWithoutExtension}.jpg")
-      reader.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)?.let { frame ->
+      // Android 8.0 and older cannot make the picture small while they read it, so there it stays large.
+      val first = if (Build.VERSION.SDK_INT >= 27) reader.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
+        else reader.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+      first?.let { frame ->
         FileOutputStream(picture).use { frame.compress(Bitmap.CompressFormat.JPEG, 85, it) }
         frame.recycle()
       }

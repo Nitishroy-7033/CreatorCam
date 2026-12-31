@@ -58,7 +58,7 @@ class LookFailedException(message: String, cause: Throwable? = null) : CodedExce
 
 /** What Video mode does to the picture while it records, and how the file is made. */
 class VideoValues : Record {
-  /** The short side: 720, 1080 or 2160. */
+  /** The short side: 720, 1080, 1440 or 2160. */
   @Field val size: Int = 1080
   /** Stabilization: "Off", "Standard" or "Cinematic". */
   @Field val stabilize: String = "Standard"
@@ -333,13 +333,16 @@ class CameraLooksModule : Module() {
 
     Function("microphones") { Microphones.list(context) }
 
+    // What this phone can do, so the app shows nothing else.
+    Function("phoneSupport") { PhoneSupport.read(context) }
+
     // What the video settings can offer on this phone.
     Function("videoAbilities") {
       mapOf(
         "fps" to videoSpeeds(),
         "clean" to Microphones.canClean,
         "steady" to (appContext.reactContext?.let { VideoEngine.canSteady(it) } ?: false),
-        "rates" to listOf(720, 1080, 2160).associate { "$it" to ClipWriter.makerRate(it) },
+        "rates" to PhoneSupport.TIERS.associate { "$it" to ClipWriter.makerRate(it) },
       )
     }
 
@@ -453,6 +456,9 @@ class CameraLooksModule : Module() {
     AsyncFunction("galleryDetails") Coroutine { uri: String -> withContext(Dispatchers.IO) { Gallery.details(context, uri) } }
     AsyncFunction("galleryShare") { uris: List<String>, video: Boolean ->
       Gallery.share(appContext.currentActivity ?: throw LookFailedException("The app is not in front"), uris, video)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("galleryOfPhone") {
+      Gallery.openPhoneGallery(appContext.currentActivity ?: throw LookFailedException("The app is not in front"))
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("photoPreview") Coroutine { uri: String, recipe: String, side: Int -> withContext(Dispatchers.IO) { PhotoEdit.preview(context, uri, recipe, side) } }
     AsyncFunction("photoSave") Coroutine { uri: String, recipe: String, replace: Boolean, quality: Int ->
@@ -592,7 +598,6 @@ class CameraLooksModule : Module() {
     }.runOnQueue(Queues.MAIN)
   }
 
-  /** Every photo size of the main back or front camera, as "4080x3060". */
   /** Runs a transfer away from the screen thread. The screen stays on, because Android stops the app soon after it goes dark. */
   private suspend fun <T> handoff(run: ((Int) -> Unit) -> T): T {
     val screen = appContext.currentActivity?.window?.decorView
@@ -612,6 +617,7 @@ class CameraLooksModule : Module() {
     }
   }
 
+  /** Every photo size of the main back or front camera, as "4080x3060", with the full size of the sensor. */
   private fun photoSizes(front: Boolean): List<String> {
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     val facing = if (front) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
@@ -620,8 +626,8 @@ class CameraLooksModule : Module() {
     val map = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return emptyList()
     // A 50MP sensor lists its full size apart from the normal ones, as a "high resolution" size.
     val high = map.getHighResolutionOutputSizes(ImageFormat.JPEG).orEmpty()
-    // EXPERIMENTAL: TECNO/Infinix phones hide their full size from every app but their own; see HdPhoto.
-    val hidden = listOfNotNull(HdPhoto.find(context, front)?.second)
+    // Most phones keep the full size out of both lists; see HdPhoto.
+    val hidden = listOfNotNull(HdPhoto.find(context, front)?.size)
     return (map.getOutputSizes(ImageFormat.JPEG).orEmpty().toList() + high.toList() + hidden).distinct().map { it.toString() }
   }
 

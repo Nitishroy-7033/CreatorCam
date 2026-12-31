@@ -88,7 +88,7 @@ export function PickSheets(p: Props) {
               ? p.videoResolutions.map((r) => ({
                   value: r,
                   label: r,
-                  caption: r === '4K' ? 'Sharpest' : r === '1080p' ? 'Full HD' : 'Smallest',
+                  caption: r === '4K' ? 'Sharpest' : r === '1440p' ? 'Quad HD' : r === '1080p' ? 'Full HD' : 'Smallest',
                   visual: (on) => <BigValue value={r.replace('p', '')} unit={r.endsWith('p') ? 'p' : undefined} on={on} />,
                 }))
               : p.photoSizes.map((s) => ({

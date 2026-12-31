@@ -26,7 +26,7 @@ export function photoSizesFor(raw: string[], ratio: string): PhotoSize[] {
 
 /**
  * The supported size closest to the saved choice without going over it; otherwise the smallest one.
- * 'Max' (the default) means the largest size this lens has, so a 50MP camera takes 50MP photos.
+ * 'Max' (the default) means the largest size this lens has, so a 50MP camera takes 50MP photos and a 200MP camera takes 200MP photos.
  */
 export function matchPhotoSize(options: PhotoSize[], saved: string): PhotoSize | undefined {
   if (!megapixels(saved)) return options[0];

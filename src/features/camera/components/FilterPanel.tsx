@@ -9,7 +9,7 @@ import { showToast } from '../../../components/Toast';
 import { styles as camera } from '../CameraScreen.styles';
 import { ACCENT, BUTTON_BG, SAMPLE_COLORS } from '../constants';
 import { ADJUST_CONTROLS, type Adjust, adjustMatrix, combine, FILTERS, NO_ADJUST } from '../data/filters';
-import { EFFECT_NAMES, EFFECTS, effectMatrix, fxList } from '../data/effects';
+import { EFFECT_NAMES, EFFECTS, effectMatrix, fxList, needsShader } from '../data/effects';
 import type { Luts } from '../data/useLuts';
 import { savedComputer } from '../../studio/computer';
 import { messageOf } from '../utils';
@@ -28,6 +28,8 @@ type Props = {
   onAdjust: (a: Adjust) => void;
   /** Holding a tile shows that look full screen; null when let go. */
   onPeek: (key: string | null) => void;
+  /** False where only colours can be seen live. Then the effects and the .cube looks are left out. */
+  full: boolean;
 };
 
 /** A saved mix of a look, its strength and the Adjust values, to use again with one tap. */
@@ -56,9 +58,10 @@ function usePresets() {
 }
 
 /** The row of looks under the picture: built-in filters, the user's own .cube files, and how strong the look is. */
-export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, adjust, onAdjust, onPeek }: Props) {
-  const [tab, setTab] = useState<'Effects' | 'Filters' | 'Adjust' | 'Presets'>(EFFECT_NAMES.includes(value) ? 'Effects' : 'Filters');
+export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, adjust, onAdjust, onPeek, full }: Props) {
+  const [tab, setTab] = useState<'Effects' | 'Filters' | 'Adjust' | 'Presets'>(full && EFFECT_NAMES.includes(value) ? 'Effects' : 'Filters');
   const presets = usePresets();
+  const shown = full ? presets.presets : presets.presets.filter((p) => !needsShader(p.look));
   const [presetName, setPresetName] = useState<string | null>(null); // while a preset is named
   const [adjustKey, setAdjustKey] = useState<keyof Adjust>('brightness');
   const adjusted = ADJUST_CONTROLS.some((c) => (adjust[c.key] ?? 0) !== 0);
@@ -165,7 +168,7 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
       </View>
 
       <View style={styles.tabs}>
-        {(['Effects', 'Filters', 'Adjust', 'Presets'] as const).map((t) => (
+        {(['Effects', 'Filters', 'Adjust', 'Presets'] as const).filter((t) => full || t !== 'Effects').map((t) => (
           <Pressable key={t} onPress={() => setTab(t)} hitSlop={8} accessibilityRole="tab" accessibilityState={{ selected: tab === t }}>
             <Text style={[styles.tab, tab === t && styles.tabOn]}>{t}</Text>
             <View style={[styles.tabLine, tab === t && { backgroundColor: ACCENT }]} />
@@ -204,7 +207,7 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
             </Pressable>
           )}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={camera.filterRow}>
-            {presets.presets.map((p) => {
+            {shown.map((p) => {
               const missing = p.look.endsWith('.lut') && !luts.find(p.look);
               return (
                 <Pressable
@@ -233,7 +236,7 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
               );
             })}
           </ScrollView>
-          <Text style={styles.hint}>{presets.presets.length ? 'Tap to use · hold to delete' : 'No presets yet. Pick a look, adjust it, then save.'}</Text>
+          <Text style={styles.hint}>{shown.length ? 'Tap to use · hold to delete' : 'No presets yet. Pick a look, adjust it, then save.'}</Text>
         </>
       ) : tab === 'Adjust' ? (
         <>
@@ -273,6 +276,8 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
           </>
         ) : (
           <>
+            {full && (
+            <>
             <Pressable onPress={add} style={camera.filterItem} accessibilityRole="button" accessibilityLabel="Import a .cube LUT">
               <View style={[camera.filterThumb, styles.add]}>
                 <AnimatedIcon icon={FilePlus} size={22} color={ACCENT} trigger={importing} />
@@ -285,8 +290,10 @@ export function FilterPanel({ luts, value, onChange, onCancel, onKeep, sample, a
               </View>
               <Text style={camera.filterName}>OneClick</Text>
             </Pressable>
+            </>
+            )}
             {FILTERS.map((f) => tile(f.name, f.name, { matrix: f.matrix }))}
-            {luts.luts.map((l) => tile(l.path, l.name, { lut: l.path }))}
+            {full && luts.luts.map((l) => tile(l.path, l.name, { lut: l.path }))}
           </>
         )}
       </ScrollView>

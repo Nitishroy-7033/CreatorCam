@@ -1,7 +1,7 @@
 import { ArrowDownToLine, Ban, Bookmark, Diamond, Droplet, Eye, type LucideIcon, Plus, RotateCcw, ScanFace, Shrink, Sun, Wand2, X } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { Alert, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { type Beauty, BEAUTY_CONTROLS, type BeautyKey, type BeautyValues, isBeautyOn } from '../data/beauty';
+import { type Beauty, BEAUTY_CONTROLS, beautyControls, type BeautyKey, type BeautyValues, isBeautyOn } from '../data/beauty';
 import { stepTick } from '../tick';
 import { useCameraSettings } from '../../settings/CameraSettings';
 import { AnimatedIcon, type IconMotion } from '../../../components/AnimatedIcon';
@@ -29,12 +29,17 @@ export function BeautyPanel({
   selected,
   onSelect,
   onClose,
+  full,
 }: {
   beauty: Beauty;
   selected: BeautyKey | null;
   onSelect: (key: BeautyKey | null) => void;
   onClose: () => void;
+  /** False where only colours can be seen live. Then the skin, the face shape and the presets are left out. */
+  full: boolean;
 }) {
+  const controls = beautyControls(full);
+  const anyOn = isBeautyOn(beauty.values, full);
   const [naming, setNaming] = useState(false);
   const [showPresets, setShowPresets] = useState(false);
   const [name, setName] = useState('');
@@ -65,7 +70,7 @@ export function BeautyPanel({
           accessibilityRole="button"
           accessibilityLabel="Reset beauty"
         >
-          <AnimatedIcon icon={RotateCcw} size={20} motion="spin" color={isBeautyOn(beauty.values) ? '#FFF' : '#777'} />
+          <AnimatedIcon icon={RotateCcw} size={20} motion="spin" color={anyOn ? '#FFF' : '#777'} />
         </Pressable>
       </View>
 
@@ -88,13 +93,13 @@ export function BeautyPanel({
             <Text style={styles.chipText}>Cancel</Text>
           </Pressable>
         </View>
-      ) : selected ? (
+      ) : selected && controls.some((c) => c.key === selected) ? (
         <BeautySlider
           name={BEAUTY_CONTROLS.find((c) => c.key === selected)?.name ?? ''}
           value={beauty.values[selected]}
           onChange={(v) => beauty.set(selected, v)}
         />
-      ) : showPresets ? (
+      ) : showPresets && full ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
           {beauty.presets.map((p) => {
             const on = same(p.values, beauty.values);
@@ -141,16 +146,17 @@ export function BeautyPanel({
           style={styles.control}
           accessibilityRole="button"
           accessibilityLabel="Original, no beauty"
-          accessibilityState={{ selected: !isBeautyOn(beauty.values) }}
+          accessibilityState={{ selected: !anyOn }}
         >
-          <View style={[styles.circle, !isBeautyOn(beauty.values) && styles.circleOn]}>
-            <AnimatedIcon icon={Ban} size={22} color={isBeautyOn(beauty.values) ? '#FFF' : ACCENT} motion="spin" trigger={taps.original} />
+          <View style={[styles.circle, !anyOn && styles.circleOn]}>
+            <AnimatedIcon icon={Ban} size={22} color={anyOn ? '#FFF' : ACCENT} motion="spin" trigger={taps.original} />
           </View>
-          <Text numberOfLines={1} style={[styles.controlName, !isBeautyOn(beauty.values) && { color: ACCENT }]}>
+          <Text numberOfLines={1} style={[styles.controlName, !anyOn && { color: ACCENT }]}>
             Original
           </Text>
         </Pressable>
         {/* Presets: opens the preset row above; picking a control closes it again. */}
+        {full && (
         <Pressable
           onPress={() => {
             tap('presets');
@@ -169,7 +175,8 @@ export function BeautyPanel({
             Presets
           </Text>
         </Pressable>
-        {BEAUTY_CONTROLS.map((c) => {
+        )}
+        {controls.map((c) => {
           const on = selected === c.key;
           const used = beauty.values[c.key] > 0;
           const { icon, motion } = BEAUTY_ICONS[c.key];

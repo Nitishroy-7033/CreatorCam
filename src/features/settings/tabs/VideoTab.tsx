@@ -2,10 +2,11 @@ import { Activity, AudioLines, BarChart3, FlipHorizontal,
   Hand, Focus, Palette, Rows3, ScrollText, Type, Columns2, LayoutGrid, Shapes, Squircle, Crop, FileVideo, Film, Gauge, Headphones, Hourglass, Lock, Mic, MicVocal, Smartphone, SlidersVertical, Timer, Video } from 'lucide-react-native';
 
 import { askForNotices } from '../askForNotices';
-import { useCameraSettings } from '../CameraSettings';
+import { phoneVideoRates, useCameraSettings } from '../CameraSettings';
 import { StagedList } from '../components/StagedList';
 import { StreamSection } from '../components/ObsRow';
 import { Section, ToggleRow } from '../components/SettingRows';
+import { phone } from '../phone';
 import { phoneVideo } from '../useMicrophones';
 import type { TabProps } from './types';
 
@@ -16,10 +17,10 @@ export function VideoTab({ link }: TabProps) {
     <StagedList>
       <Section title="PICTURE">
         {link('videoResolution', Film, 'Video Resolution')}
-        {link('videoFps', Timer, 'Frame Rate')}
+        {phoneVideo().fps.length > 1 && link('videoFps', Timer, 'Frame Rate')}
         {link('videoQuality', Gauge, 'Video Quality')}
-        {link('videoBitrate', Activity, 'Bitrate', { hint: 'Auto follows Video Quality' })}
-        {link('videoFormat', FileVideo, 'File Format')}
+        {phoneVideoRates().length > 1 && link('videoBitrate', Activity, 'Bitrate', { hint: 'Auto follows Video Quality' })}
+        {phone().hevc && link('videoFormat', FileVideo, 'File Format')}
         {link('videoRatio', Crop, 'Aspect Ratio', { hint: 'Videos are saved the way the screen shows them', last: !phoneVideo().steady })}
         {phoneVideo().steady && link('stabilization', Video, 'Stabilization', { hint: 'Not for Slow Motion and Dual Video', last: true })}
       </Section>
@@ -36,6 +37,7 @@ export function VideoTab({ link }: TabProps) {
         )}
       </Section>
 
+      {phone().dual && (
       <Section title="DUAL VIDEO">
         {link('dualLayout', Columns2, 'Layout')}
         {link('dualFrontShape', Squircle, 'Front Camera Shape', { hint: 'Corner roundness is inside' })}
@@ -43,6 +45,7 @@ export function VideoTab({ link }: TabProps) {
         <ToggleRow k="dualShowLayouts" icon={LayoutGrid} title="Layout Buttons on Screen" hint="The 5 layouts over the camera" />
         <ToggleRow k="dualShowShape" icon={Shapes} title="Shape Button on Screen" hint="Box, rounded or circle for the small camera" last />
       </Section>
+      )}
 
       <Section title="TELEPROMPTER">
         <ToggleRow k="prompterOn" icon={ScrollText} title="Teleprompter" hint="Your script scrolls over the camera while you record. Never saved in the video" />

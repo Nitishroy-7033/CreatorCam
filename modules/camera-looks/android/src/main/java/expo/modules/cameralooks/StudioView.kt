@@ -300,7 +300,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     joinPhotos()
     if (!stockBokeh) watchFrames() else guide.picture = null
     applyControls()
-    onStudio(mapOf("kind" to "ready", "raw" to canSaveRaw(provider.getCameraInfo(selector)), "stockBokeh" to stockBokeh))
+    onStudio(mapOf("kind" to "ready", "raw" to canSaveRaw(provider.getCameraInfo(selector)), "stockBokeh" to stockBokeh, "wide" to widest()))
   }
 
   /**
@@ -337,6 +337,9 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     }
     return builder.build()
   }
+
+  /** The widest zoom of the camera in use: 1, or less where the phone gives its ultra-wide lens to apps, such as 0.6. */
+  private fun widest() = camera?.cameraInfo?.zoomState?.value?.minZoomRatio ?: 1f
 
   private fun selector(front: Boolean) = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
 
@@ -598,7 +601,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     val speeds = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty()
     val fps = if (Range(values.fps, values.fps) in speeds) values.fps else 30
     // Stabilization cuts the edges off. A camera picture one size larger makes up for that, so nothing gets softer.
-    // 4K is the largest there is.
+    // 4K is the largest there is. 1440p asks for its own size too: a phone that stops there has no power for more.
     val steady = engine.steady > 0f
     val input = if (!steady) Size(long, short) else when (short) {
       720 -> Size(1920, 1080)
@@ -623,7 +626,7 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     camera?.cameraControl?.enableTorch(torch)
     turns.enable()
     if (recordSound) Microphones.link(context, values.mic)
-    onStudio(mapOf("kind" to "ready", "raw" to false))
+    onStudio(mapOf("kind" to "ready", "raw" to false, "wide" to widest()))
   }
 
   /** A place on the picture, given as shares of its width and height, for focus and brightness. */
@@ -1041,12 +1044,12 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
   private fun takeOne(free: () -> Unit, done: (Result<List<String>>) -> Unit) {
     val photo = photo ?: return done(Result.failure(LookFailedException("The camera is not ready yet")))
     val wanted = photoSize?.let { runCatching { Size.parseSize(it) }.getOrNull() }
-    val hd = wanted?.let { w -> HdPhoto.find(context, front)?.takeIf { it.second == w } }
+    val hd = wanted?.let { w -> HdPhoto.find(context, front)?.takeIf { it.size == w } }
     val camera = camera
     if (hd != null && !raw && !stockBokeh && camera != null) {
       val zoom = camera.cameraInfo.zoomState.value?.zoomRatio ?: 1f
-      if (HdPhoto.worthIt(isDark(amount()), zoom, torch, Tuning.isLocked(camera))) return takeHd(hd.first, hd.second, camera, zoom, done)
-      android.util.Log.i("StudioView", "normal size instead of 50MP: light ${amount()}, zoom $zoom, torch $torch, locked ${Tuning.isLocked(camera)}")
+      if (HdPhoto.worthIt(isDark(amount()), zoom, torch, Tuning.isLocked(camera))) return takeHd(hd, camera, zoom, done)
+      android.util.Log.i("StudioView", "normal size instead of ${hd.size}: light ${amount()}, zoom $zoom, torch $torch, locked ${Tuning.isLocked(camera)}")
     }
     click()
     val cut = cut()
@@ -1079,14 +1082,14 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     else photo.takePicture(ImageCapture.OutputFileOptions.Builder(negative).build(), options, main, saved)
   }
 
-  /** Zoom and brightness to set again after a 50MP photo: a camera that starts anew forgets them. */
+  /** Zoom and brightness to set again after a full-size photo: a camera that starts anew forgets them. */
   private var carried: Pair<Float, Int>? = null
 
   /**
-   * EXPERIMENTAL 50MP photo through the maker's hidden full size (see HdPhoto). CameraX cannot use that size, so it
+   * A photo at the full size of the sensor (see HdPhoto). CameraX cannot use that size, so it
    * lets go of the camera for about two seconds and starts again afterwards. The screen shows the last frame meanwhile.
    */
-  private fun takeHd(id: String, size: Size, camera: Camera, zoom: Float, done: (Result<List<String>>) -> Unit) {
+  private fun takeHd(full: HdPhoto.Full, camera: Camera, zoom: Float, done: (Result<List<String>>) -> Unit) {
     click()
     val since = System.nanoTime()
     val turn = held
@@ -1094,9 +1097,12 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     val look = HdPhoto.Look.of(lastFrame)
     carried = zoom to camera.cameraInfo.exposureState.exposureCompensationIndex
     release()
-    HdPhoto.take(context, id, size, quality, turn, look, Pictures.newFile(context, "jpg")) { result ->
-      android.util.Log.i("StudioView", "50MP photo ${if (result.isSuccess) "saved" else "failed"} in ${(System.nanoTime() - since) / 1_000_000} ms")
-      main.execute { restart() }
+    HdPhoto.take(context, full, quality, turn, look, Pictures.newFile(context, "jpg")) { result ->
+      android.util.Log.i("StudioView", "full-size photo ${if (result.isSuccess) "saved" else "failed"} in ${(System.nanoTime() - since) / 1_000_000} ms")
+      main.execute {
+        restart()
+        if (HdPhoto.find(context, front) == null) onStudio(mapOf("kind" to "sizes")) // the phone did not give it: offer it no longer
+      }
       work.execute { done(result.mapCatching { listOf(cropped(it, cut, zoom)) }) }
     }
   }
@@ -1112,7 +1118,12 @@ class StudioView(context: Context, appContext: AppContext) : ExpoView(context, a
     val uri = Uri.fromFile(file).toString()
     val whole = cut <= 0f || abs(cut - 0.75f) < 0.01f
     if (whole && zoom <= 1.001f) return uri
-    val picture = Pictures.crop(Pictures.load(uri), if (whole) 0f else cut, zoom)
+    val picture = try {
+      Pictures.crop(Pictures.load(uri), if (whole) 0f else cut, zoom)
+    } catch (e: OutOfMemoryError) {
+      android.util.Log.w("StudioView", "too large to cut, so the whole photo is kept", e)
+      return uri
+    }
     return Pictures.save(context, picture, quality, uri).also {
       picture.recycle()
       file.delete()
